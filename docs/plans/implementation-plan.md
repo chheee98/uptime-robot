@@ -58,6 +58,8 @@ Acceptance tests:
 
 ## Phase 3: Monitoring domain and dashboard
 
+- Implement monitor execution modes and lifecycle according to
+  [Monitor scheduling](monitor-scheduling.md).
 - Implement Monitor and MonitorCheck with database constraints and indexes.
 - Resolve effective monitor configuration from monitor overrides and workspace defaults.
 - Validate URLs and expected status configuration.
