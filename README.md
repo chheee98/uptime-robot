@@ -3,9 +3,10 @@
 A multi-tenant uptime monitoring and incident-management application built with
 Django 6, PostgreSQL, psycopg 3, and django-absurd.
 
-Phases 1 and 2 provide the runnable task-processing foundation plus accounts,
-workspaces, role-based access, monitoring defaults, and email-channel management.
-Monitoring and incident behavior are added in subsequent phases.
+Phases 1 through 3 provide the runnable task-processing foundation plus accounts,
+workspaces, role-based access, monitoring defaults, email-channel management, and the
+monitoring dashboard and configuration domain. HTTP execution and incident behavior
+are added in subsequent phases.
 
 ## Requirements
 
@@ -42,7 +43,7 @@ Create an administrator after the stack is running:
 docker compose exec web python manage.py createsuperuser
 ```
 
-Create repeatable demo data with 12 users and four workspaces:
+Create repeatable demo data with 12 users, four workspaces, and eight monitors:
 
 ```console
 docker compose exec web python manage.py seed
@@ -113,3 +114,5 @@ already-running workflow in place.
   ready for monitor and incident views.
 - Tenant URLs and tenant-owned object lookups are always scoped through membership.
 - Transactional membership services prevent removing or demoting the final Owner.
+- Owners and Members can configure manual or cron monitors, pause or resume cron
+  schedules, and review check history; Viewers have read-only access.

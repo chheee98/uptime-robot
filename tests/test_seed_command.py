@@ -4,6 +4,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 
+from monitoring.models import Monitor
 from tenancy.models import EmailNotificationChannel, Workspace, WorkspaceMembership
 
 
@@ -22,11 +23,13 @@ def test_seed_command_creates_repeatable_demo_tenant_data():
     demo_channels = EmailNotificationChannel.objects.filter(
         workspace__slug__startswith="demo-"
     )
+    demo_monitors = Monitor.objects.filter(workspace__slug__startswith="demo-")
 
     assert demo_users.count() == 12
     assert demo_workspaces.count() == 4
     assert demo_memberships.count() == 18
     assert demo_channels.count() == 6
+    assert demo_monitors.count() == 8
     assert all(
         workspace.memberships.filter(
             role=WorkspaceMembership.Role.OWNER

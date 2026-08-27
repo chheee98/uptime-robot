@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{% if monitor %}Edit {{ monitor.name }}{% else %}Create monitor{% endif %} · {{ workspace.name }}{% endblock %}
+{% block content %}
+  <h1>{% if monitor %}Edit {{ monitor.name }}{% else %}Create monitor{% endif %}</h1>
+  <p>Dates are interpreted in {{ workspace.timezone }}. Blank cron, timeout, and failure threshold use workspace defaults.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save monitor</button>
+  </form>
+{% endblock %}

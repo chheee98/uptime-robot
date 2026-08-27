@@ -4,6 +4,8 @@ from django.db.models import QuerySet
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpRequest
 
+from monitoring.forms import MonitorForm
+from monitoring.models import Monitor
 from tenancy.models import EmailNotificationChannel, Workspace, WorkspaceMembership
 
 
@@ -39,9 +41,37 @@ class EmailNotificationChannelInline(admin.TabularInline):
     fields = ("name", "recipient", "enabled")
 
 
+class MonitorInline(admin.TabularInline):
+    model = Monitor
+    form = MonitorForm
+    extra = 1
+    show_change_link = True
+    fields = (
+        "name",
+        "url",
+        "schedule_mode",
+        "status",
+        "health",
+        "cron_expression",
+        "starts_at",
+        "ends_at",
+        "max_checks",
+        "timeout_seconds",
+        "failure_threshold",
+        "expected_status_min",
+        "expected_status_max",
+        "next_check_at",
+    )
+    readonly_fields = ("status", "health", "next_check_at")
+
+
 @admin.register(Workspace)
 class WorkspaceAdmin(admin.ModelAdmin):
-    inlines = (WorkspaceMembershipInline, EmailNotificationChannelInline)
+    inlines = (
+        MonitorInline,
+        WorkspaceMembershipInline,
+        EmailNotificationChannelInline,
+    )
     list_display = (
         "name",
         "slug",

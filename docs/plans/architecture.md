@@ -99,9 +99,9 @@ The application prevents removal or demotion of the final Owner in a workspace.
 
 `Monitor`
 
-- Workspace, name, HTTP or HTTPS URL, and enabled flag.
-- Cron scheduling with optional date/count limits, plus timeout and failure-threshold
-  overrides.
+- Workspace, name, validated HTTP or HTTPS URL, lifecycle status, and health.
+- Manual or cron execution with optional date/count limits.
+- Optional cron, timeout, and failure-threshold overrides with workspace defaults.
 - Expected HTTP status range.
 - Next scheduled check, last check time, last outcome, and consecutive failures.
 

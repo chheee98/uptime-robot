@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
+from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
@@ -52,12 +53,21 @@ def workspace_create(request: HttpRequest) -> HttpResponse:
 
 @workspace_permission_required(Capability.VIEW)
 def dashboard(request: HttpRequest, workspace_slug: str) -> HttpResponse:
+    workspace = request.workspace
+    summary = workspace.monitors.aggregate(
+        total=Count("id"),
+        up=Count("id", filter=Q(health="up")),
+        down=Count("id", filter=Q(health="down")),
+        active=Count("id", filter=Q(status="active")),
+    )
     return render(
         request,
         "tenancy/dashboard.html",
         {
-            "workspace": request.workspace,
+            "workspace": workspace,
             "membership": request.workspace_membership,
+            "monitor_summary": summary,
+            "recent_monitors": workspace.monitors.order_by("-updated_at")[:5],
         },
     )
 

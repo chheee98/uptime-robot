@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% load tz %}
+{% block title %}{{ monitor.name }} · {{ workspace.name }}{% endblock %}
+{% block content %}
+  <p><a href="{% url 'monitoring:list' workspace.slug %}">All monitors</a></p>
+  <h1>{{ monitor.name }}</h1>
+  <p><a href="{{ monitor.url }}" rel="noreferrer">{{ monitor.url }}</a></p>
+  <dl>
+    <dt>Mode</dt><dd>{{ monitor.get_schedule_mode_display }}</dd>
+    <dt>Lifecycle</dt><dd>{{ monitor.get_status_display }}</dd>
+    <dt>Health</dt><dd>{{ monitor.get_health_display }}</dd>
+    <dt>Expected status</dt><dd>{{ monitor.expected_status_min }}–{{ monitor.expected_status_max }}</dd>
+    <dt>Effective timeout</dt><dd>{{ monitor.effective_timeout_seconds }} seconds</dd>
+    <dt>Effective failure threshold</dt><dd>{{ monitor.effective_failure_threshold }}</dd>
+    {% if monitor.schedule_mode == "cron" %}
+      <dt>Effective cron</dt><dd><code>{{ monitor.effective_cron_expression }}</code></dd>
+      <dt>Completed scheduled checks</dt><dd>{{ monitor.completed_checks }}{% if monitor.max_checks %} / {{ monitor.max_checks }}{% endif %}</dd>
+      <dt>Next check</dt><dd>{% timezone workspace.timezone %}{{ monitor.next_check_at|default:"—" }}{% endtimezone %}</dd>
+    {% endif %}
+  </dl>
+  {% if membership.role != "viewer" %}
+    <p><a href="{% url 'monitoring:edit' workspace.slug monitor.pk %}">Edit monitor</a></p>
+    {% if monitor.schedule_mode == "cron" %}
+      {% if monitor.status == "active" %}
+        <form method="post" action="{% url 'monitoring:pause' workspace.slug monitor.pk %}">
+          {% csrf_token %}<button type="submit">Pause schedule</button>
+        </form>
+      {% elif monitor.status == "draft" or monitor.status == "paused" %}
+        <form method="post" action="{% url 'monitoring:resume' workspace.slug monitor.pk %}">
+          {% csrf_token %}<button type="submit">Activate schedule</button>
+        </form>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+  <h2>Recent checks</h2>
+  <table>
+    <thead><tr><th>Checked</th><th>Source</th><th>Outcome</th><th>Status</th><th>Latency</th><th>Failure</th></tr></thead>
+    <tbody>
+      {% for check in checks %}
+        <tr>
+          <td>{% timezone workspace.timezone %}{{ check.checked_at }}{% endtimezone %}</td>
+          <td>{{ check.get_execution_mode_display }}</td>
+          <td>{% if check.success %}Up{% else %}Down{% endif %}</td>
+          <td>{{ check.status_code|default:"—" }}</td>
+          <td>{% if check.latency_ms is not None %}{{ check.latency_ms }} ms{% else %}—{% endif %}</td>
+          <td>{{ check.failure_reason|default:"—" }}</td>
+        </tr>
+      {% empty %}<tr><td colspan="6">No checks have run yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">Manual Run now and automatic HTTP execution are added in Phase 4.</p>
+{% endblock %}

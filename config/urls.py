@@ -8,5 +8,6 @@ urlpatterns = [
     path("healthz/", health, name="health"),
     path("accounts/", include("django.contrib.auth.urls")),
     path("", include("tenancy.urls")),
+    path("", include("monitoring.urls")),
     path("admin/", admin.site.urls),
 ]

@@ -5,6 +5,7 @@
   <p>Your role: <strong>{{ membership.get_role_display }}</strong></p>
   <p>Timezone: {{ workspace.timezone }}</p>
   <p>Default schedule: <code>{{ workspace.default_cron_expression }}</code></p>
+  <p><a href="{% url 'monitoring:list' workspace.slug %}">View monitors</a></p>
   {% if membership.role == "owner" %}
     <p>
       <a href="{% url 'tenancy:settings' workspace.slug %}">Settings</a> ·
@@ -12,5 +13,17 @@
       <a href="{% url 'tenancy:channels' workspace.slug %}">Email channels</a>
     </p>
   {% endif %}
-  <p class="muted">Monitor and incident summaries arrive in later phases.</p>
+  <h2>Monitor summary</h2>
+  <div class="cards">
+    <div class="card"><strong>{{ monitor_summary.total }}</strong>Total</div>
+    <div class="card"><strong>{{ monitor_summary.up }}</strong>Up</div>
+    <div class="card"><strong>{{ monitor_summary.down }}</strong>Down</div>
+    <div class="card"><strong>{{ monitor_summary.active }}</strong>Active schedules</div>
+  </div>
+  <h2>Recently updated</h2>
+  <ul>
+    {% for monitor in recent_monitors %}
+      <li><a href="{% url 'monitoring:detail' workspace.slug monitor.pk %}">{{ monitor.name }}</a> — {{ monitor.get_health_display }}</li>
+    {% empty %}<li>No monitors configured.</li>{% endfor %}
+  </ul>
 {% endblock %}
