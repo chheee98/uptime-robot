@@ -7,6 +7,7 @@
   <p><a href="{{ monitor.url }}" rel="noreferrer">{{ monitor.url }}</a></p>
   <dl>
     <dt>Mode</dt><dd>{{ monitor.get_schedule_mode_display }}</dd>
+    <dt>Ready for workspace actions</dt><dd>{% if monitor.ready %}Yes{% else %}No{% endif %}</dd>
     <dt>Lifecycle</dt><dd>{{ monitor.get_status_display }}</dd>
     <dt>Health</dt><dd>{{ monitor.get_health_display }}</dd>
     <dt>Expected status</dt><dd>{{ monitor.expected_status_min }}–{{ monitor.expected_status_max }}</dd>
@@ -20,17 +21,7 @@
   </dl>
   {% if membership.role != "viewer" %}
     <p><a href="{% url 'monitoring:edit' workspace.slug monitor.pk %}">Edit monitor</a></p>
-    {% if monitor.schedule_mode == "cron" %}
-      {% if monitor.status == "active" %}
-        <form method="post" action="{% url 'monitoring:pause' workspace.slug monitor.pk %}">
-          {% csrf_token %}<button type="submit">Pause schedule</button>
-        </form>
-      {% elif monitor.status == "draft" or monitor.status == "paused" %}
-        <form method="post" action="{% url 'monitoring:resume' workspace.slug monitor.pk %}">
-          {% csrf_token %}<button type="submit">Activate schedule</button>
-        </form>
-      {% endif %}
-    {% endif %}
+    <p><a href="{% url 'tenancy:dashboard' workspace.slug %}">Workspace monitoring controls</a></p>
   {% endif %}
   <h2>Recent checks</h2>
   <table>
@@ -48,5 +39,5 @@
       {% empty %}<tr><td colspan="6">No checks have run yet.</td></tr>{% endfor %}
     </tbody>
   </table>
-  <p class="muted">Manual Run now and automatic HTTP execution are added in Phase 4.</p>
+  <p class="muted">Refresh this page after the monitoring worker finishes a queued check.</p>
 {% endblock %}

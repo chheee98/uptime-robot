@@ -55,6 +55,10 @@ class Monitor(models.Model):
         on_delete=models.CASCADE,
         related_name="monitors",
     )
+    ready = models.BooleanField(
+        default=True,
+        help_text="Include this URL in workspace monitoring actions.",
+    )
     name = models.CharField(max_length=160)
     url = models.URLField(max_length=2048, validators=[validate_monitor_url])
     schedule_mode = models.CharField(

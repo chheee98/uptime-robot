@@ -22,13 +22,18 @@ urlpatterns = [
         name="edit",
     ),
     path(
-        "w/<slug:workspace_slug>/monitors/<int:monitor_id>/pause/",
-        views.monitor_pause,
-        name="pause",
+        "w/<slug:workspace_slug>/monitors/run/",
+        views.workspace_run_now,
+        name="workspace-run-now",
     ),
     path(
-        "w/<slug:workspace_slug>/monitors/<int:monitor_id>/resume/",
-        views.monitor_resume,
-        name="resume",
+        "w/<slug:workspace_slug>/monitors/schedules/activate/",
+        views.workspace_activate_schedules,
+        name="workspace-activate",
+    ),
+    path(
+        "w/<slug:workspace_slug>/monitors/schedules/pause/",
+        views.workspace_pause_schedules,
+        name="workspace-pause",
     ),
 ]

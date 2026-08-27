@@ -1,6 +1,6 @@
 from typing import Any
+from uuid import uuid4
 
-from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -10,6 +10,7 @@ from tenancy.rbac import Capability, require_workspace_permission
 
 
 MONITOR_FIELDS = {
+    "ready",
     "name",
     "url",
     "schedule_mode",
@@ -76,6 +77,9 @@ def update_monitor(
     )
     for field, value in data.items():
         setattr(locked_monitor, field, value)
+    if not locked_monitor.ready and locked_monitor.status == Monitor.Status.ACTIVE:
+        locked_monitor.status = Monitor.Status.PAUSED
+        locked_monitor.next_check_at = None
     if locked_monitor.schedule_mode == Monitor.ScheduleMode.MANUAL:
         locked_monitor.cron_expression = ""
         locked_monitor.starts_at = None
@@ -96,39 +100,63 @@ def update_monitor(
 
 
 @transaction.atomic
-def pause_monitor(*, actor: Any, workspace: Workspace, monitor: Monitor) -> Monitor:
+def activate_ready_monitors(*, actor: Any, workspace: Workspace) -> int:
+    """Activate every ready cron monitor that can enter the active state."""
     require_workspace_permission(actor, workspace, Capability.MANAGE_MONITORS)
-    locked_monitor = Monitor.objects.select_for_update().get(
-        pk=monitor.pk,
+    monitors = Monitor.objects.select_for_update().filter(
         workspace=workspace,
+        ready=True,
+        schedule_mode=Monitor.ScheduleMode.CRON,
+        status__in=(Monitor.Status.DRAFT, Monitor.Status.PAUSED),
     )
-    if locked_monitor.schedule_mode != Monitor.ScheduleMode.CRON:
-        raise ValidationError("Only cron monitors can be paused.")
-    if locked_monitor.status != Monitor.Status.ACTIVE:
-        raise ValidationError("Only an active monitor can be paused.")
-    locked_monitor.status = Monitor.Status.PAUSED
-    locked_monitor.next_check_at = None
-    locked_monitor.save(update_fields=("status", "next_check_at", "updated_at"))
-    return locked_monitor
+    activated = 0
+    for monitor in monitors:
+        monitor.next_check_at = _next_activation_time(monitor)
+        monitor.status = (
+            Monitor.Status.ACTIVE
+            if monitor.next_check_at is not None
+            else Monitor.Status.COMPLETED
+        )
+        monitor.full_clean()
+        monitor.save(update_fields=("status", "next_check_at", "updated_at"))
+        if monitor.status == Monitor.Status.ACTIVE:
+            activated += 1
+    return activated
 
 
 @transaction.atomic
-def resume_monitor(*, actor: Any, workspace: Workspace, monitor: Monitor) -> Monitor:
+def pause_workspace_monitors(*, actor: Any, workspace: Workspace) -> int:
+    """Pause all active cron schedules, including URLs just marked not ready."""
     require_workspace_permission(actor, workspace, Capability.MANAGE_MONITORS)
-    locked_monitor = Monitor.objects.select_for_update().get(
-        pk=monitor.pk,
+    return Monitor.objects.filter(
         workspace=workspace,
+        schedule_mode=Monitor.ScheduleMode.CRON,
+        status=Monitor.Status.ACTIVE,
+    ).update(
+        status=Monitor.Status.PAUSED,
+        next_check_at=None,
+        updated_at=timezone.now(),
     )
-    if locked_monitor.schedule_mode != Monitor.ScheduleMode.CRON:
-        raise ValidationError("Only cron monitors can be activated.")
-    if locked_monitor.status not in {Monitor.Status.DRAFT, Monitor.Status.PAUSED}:
-        raise ValidationError("This monitor cannot be activated from its current state.")
-    locked_monitor.next_check_at = _next_activation_time(locked_monitor)
-    locked_monitor.status = (
-        Monitor.Status.ACTIVE
-        if locked_monitor.next_check_at is not None
-        else Monitor.Status.COMPLETED
+
+
+@transaction.atomic
+def enqueue_ready_monitor_checks(*, actor: Any, workspace: Workspace) -> int:
+    """Queue one manual check for every ready, non-completed URL."""
+    require_workspace_permission(actor, workspace, Capability.MANAGE_MONITORS)
+
+    from monitoring.tasks import enqueue_monitor_check
+
+    monitors = workspace.monitors.filter(ready=True).exclude(
+        status=Monitor.Status.COMPLETED
     )
-    locked_monitor.full_clean()
-    locked_monitor.save(update_fields=("status", "next_check_at", "updated_at"))
-    return locked_monitor
+    queued = 0
+    for monitor in monitors:
+        request_id = uuid4()
+        enqueue_monitor_check(
+            monitor_id=monitor.pk,
+            scheduled_for=timezone.now(),
+            execution_mode="manual",
+            idempotency_key=f"monitor-check:{monitor.pk}:manual:{request_id}",
+        )
+        queued += 1
+    return queued

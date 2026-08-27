@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.contrib.admin.options import ActionLocation
 from django.db.models import QuerySet
 from django.http import HttpRequest
 
@@ -46,12 +47,13 @@ class MonitorAdmin(admin.ModelAdmin):
     list_display = (
         "name",
         "workspace",
+        "ready",
         "schedule_mode",
         "status",
         "health",
         "next_check_at",
     )
-    list_filter = ("schedule_mode", "status", "health", "workspace")
+    list_filter = ("ready", "schedule_mode", "status", "health", "workspace")
     search_fields = ("name", "url", "workspace__name")
     list_select_related = ("workspace",)
 
@@ -111,8 +113,12 @@ class MonitorAdmin(admin.ModelAdmin):
             return allowed_by_django
         return self._can_manage(request, obj)
 
-    def get_actions(self, request: HttpRequest) -> dict:
-        actions = super().get_actions(request)
+    def get_actions(
+        self,
+        request: HttpRequest,
+        action_location: ActionLocation = ActionLocation.CHANGE_LIST,
+    ) -> dict:
+        actions = super().get_actions(request, action_location)
         if not request.user.is_superuser:
             actions.pop("delete_selected", None)
         return actions

@@ -1,17 +1,31 @@
 from datetime import timedelta
 
 import pytest
+import httpx
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.utils import DatabaseError
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
 from monitoring.admin import MonitorAdmin, MonitorAdminForm
 from monitoring.models import Monitor, MonitorCheck
-from monitoring.services import create_monitor, pause_monitor, resume_monitor
+from monitoring.services import (
+    activate_ready_monitors,
+    create_monitor,
+    enqueue_ready_monitor_checks,
+    pause_workspace_monitors,
+)
+from monitoring.tasks import (
+    HttpCheckOutcome,
+    dispatch_due_checks,
+    enqueue_monitor_check,
+    perform_http_check,
+    run_monitor_check,
+)
 from tenancy.admin import MonitorInline, WorkspaceAdmin
 from tenancy.models import Workspace, WorkspaceMembership
 from tenancy.services import create_workspace
@@ -182,6 +196,7 @@ def test_owner_and_member_can_create_monitors(
             kwargs={"workspace_slug": monitor_workspace.slug},
         ),
         {
+            "ready": "on",
             "name": f"Created by {role}",
             "url": "https://example.com/health",
             "schedule_mode": Monitor.ScheduleMode.CRON,
@@ -227,20 +242,17 @@ def test_viewer_has_read_only_monitor_access(
         reverse("monitoring:create", kwargs={"workspace_slug": monitor_workspace.slug}),
         {},
     )
-    resume_response = client.post(
+    activate_response = client.post(
         reverse(
-            "monitoring:resume",
-            kwargs={
-                "workspace_slug": monitor_workspace.slug,
-                "monitor_id": cron_monitor.pk,
-            },
+            "monitoring:workspace-activate",
+            kwargs={"workspace_slug": monitor_workspace.slug},
         )
     )
 
     assert list_response.status_code == 200
     assert detail_response.status_code == 200
     assert create_response.status_code == 403
-    assert resume_response.status_code == 403
+    assert activate_response.status_code == 403
 
 
 @pytest.mark.django_db
@@ -258,6 +270,7 @@ def test_ui_allows_multiple_monitors_in_one_workspace(
             kwargs={"workspace_slug": monitor_workspace.slug},
         ),
         {
+            "ready": "on",
             "name": "Second URL",
             "url": "https://example.org/second",
             "schedule_mode": Monitor.ScheduleMode.MANUAL,
@@ -310,33 +323,63 @@ def test_cross_workspace_monitor_identifier_returns_404(
 
 
 @pytest.mark.django_db
-def test_member_can_activate_pause_and_resume_cron_monitor(
+def test_workspace_actions_apply_only_to_ready_monitors(
+    monkeypatch,
     monitor_users,
     monitor_workspace,
     cron_monitor,
 ):
-    activated = resume_monitor(
-        actor=monitor_users["member"],
+    unready_cron = create_monitor(
+        actor=monitor_users["owner"],
         workspace=monitor_workspace,
-        monitor=cron_monitor,
+        ready=False,
+        name="Disabled URL",
+        url="https://example.org/disabled",
+        schedule_mode=Monitor.ScheduleMode.CRON,
     )
-    assert activated.status == Monitor.Status.ACTIVE
-    assert activated.next_check_at is not None
+    ready_manual = create_monitor(
+        actor=monitor_users["owner"],
+        workspace=monitor_workspace,
+        ready=True,
+        name="Manual URL",
+        url="https://example.org/manual",
+        schedule_mode=Monitor.ScheduleMode.MANUAL,
+    )
 
-    paused = pause_monitor(
+    activated = activate_ready_monitors(
         actor=monitor_users["member"],
         workspace=monitor_workspace,
-        monitor=activated,
     )
-    assert paused.status == Monitor.Status.PAUSED
-    assert paused.next_check_at is None
+    cron_monitor.refresh_from_db()
+    unready_cron.refresh_from_db()
+    assert activated == 1
+    assert cron_monitor.status == Monitor.Status.ACTIVE
+    assert unready_cron.status == Monitor.Status.DRAFT
 
-    resumed = resume_monitor(
+    enqueues = []
+    monkeypatch.setattr(
+        "monitoring.tasks.enqueue_monitor_check",
+        lambda **kwargs: enqueues.append(kwargs),
+    )
+    queued = enqueue_ready_monitor_checks(
+        actor=monitor_users["owner"],
+        workspace=monitor_workspace,
+    )
+    assert queued == 2
+    assert {item["monitor_id"] for item in enqueues} == {
+        cron_monitor.pk,
+        ready_manual.pk,
+    }
+
+    unready_cron.status = Monitor.Status.ACTIVE
+    unready_cron.next_check_at = timezone.now()
+    unready_cron.save(update_fields=("status", "next_check_at"))
+    paused = pause_workspace_monitors(
         actor=monitor_users["member"],
         workspace=monitor_workspace,
-        monitor=paused,
     )
-    assert resumed.status == Monitor.Status.ACTIVE
+    assert paused == 2
+    assert not monitor_workspace.monitors.filter(status=Monitor.Status.ACTIVE).exists()
 
 
 @pytest.mark.django_db
@@ -353,14 +396,15 @@ def test_expired_cron_monitor_completes_instead_of_activating(
         ends_at=timezone.now() - timedelta(minutes=1),
     )
 
-    completed = resume_monitor(
+    activated = activate_ready_monitors(
         actor=monitor_users["owner"],
         workspace=monitor_workspace,
-        monitor=monitor,
     )
+    monitor.refresh_from_db()
 
-    assert completed.status == Monitor.Status.COMPLETED
-    assert completed.next_check_at is None
+    assert activated == 0
+    assert monitor.status == Monitor.Status.COMPLETED
+    assert monitor.next_check_at is None
 
 
 @pytest.mark.django_db
@@ -438,6 +482,7 @@ def test_dashboard_summary_is_workspace_scoped(
     assert response.status_code == 200
     assert response.context["monitor_summary"] == {
         "total": 2,
+        "ready_urls": 2,
         "up": 1,
         "down": 1,
         "active": 1,
@@ -481,3 +526,378 @@ def test_workspace_admin_embeds_monitors_and_hides_duplicate_monitor_menu():
     model_admin = MonitorAdmin(Monitor, admin.site)
     assert model_admin.get_model_perms(request) == {}
     assert not model_admin.has_add_permission(request)
+
+
+@pytest.mark.django_db
+def test_workspace_admin_form_shows_workspace_monitoring_actions(
+    client,
+    monitor_users,
+    monitor_workspace,
+):
+    owner = monitor_users["owner"]
+    owner.is_staff = True
+    owner.is_superuser = True
+    owner.save(update_fields=("is_staff", "is_superuser"))
+    client.force_login(owner)
+
+    response = client.get(
+        reverse("admin:tenancy_workspace_change", args=(monitor_workspace.pk,))
+    )
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert "Run all ready URLs now" in content
+    assert "Activate ready schedules" in content
+    assert "Pause workspace schedules" in content
+    assert response.context["can_operate_workspace_monitoring"] is True
+    assert 'name="_run_ready" disabled' not in content
+
+
+@pytest.mark.django_db
+def test_workspace_admin_disables_monitoring_actions_for_nonmember_superuser(
+    client,
+    monitor_users,
+    monitor_workspace,
+):
+    outsider = monitor_users["outsider"]
+    outsider.is_staff = True
+    outsider.is_superuser = True
+    outsider.save(update_fields=("is_staff", "is_superuser"))
+    client.force_login(outsider)
+
+    response = client.get(
+        reverse("admin:tenancy_workspace_change", args=(monitor_workspace.pk,))
+    )
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert response.context["can_operate_workspace_monitoring"] is False
+    assert 'name="_run_ready" value="Run all ready URLs now" disabled' in content
+    assert 'name="_activate_ready" value="Activate ready schedules" disabled' in content
+    assert 'name="_pause_workspace" value="Pause workspace schedules" disabled' in content
+    assert "you must be an Owner or Member" in content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("post_key", "service_name"),
+    [
+        ("_run_ready", "enqueue_ready_monitor_checks"),
+        ("_activate_ready", "activate_ready_monitors"),
+        ("_pause_workspace", "pause_workspace_monitors"),
+    ],
+)
+def test_workspace_admin_submit_actions_call_workspace_services(
+    monkeypatch,
+    monitor_users,
+    monitor_workspace,
+    post_key,
+    service_name,
+):
+    request = RequestFactory().post(
+        f"/admin/tenancy/workspace/{monitor_workspace.pk}/change/",
+        {post_key: "1"},
+    )
+    request.user = monitor_users["owner"]
+    calls = []
+    monkeypatch.setattr(
+        f"tenancy.admin.{service_name}",
+        lambda **kwargs: calls.append(kwargs) or 1,
+    )
+    model_admin = WorkspaceAdmin(Workspace, admin.site)
+    monkeypatch.setattr(model_admin, "message_user", lambda *args, **kwargs: None)
+
+    response = model_admin.response_change(request, monitor_workspace)
+
+    assert response.status_code == 302
+    assert response.url == request.path
+    assert calls == [
+        {"actor": monitor_users["owner"], "workspace": monitor_workspace}
+    ]
+
+
+@pytest.mark.django_db
+def test_dispatcher_advances_from_slot_and_does_not_dispatch_it_twice(
+    monkeypatch,
+    cron_monitor,
+):
+    slot = timezone.now().replace(minute=14, second=0, microsecond=0)
+    now = slot + timedelta(minutes=1)
+    cron_monitor.status = Monitor.Status.ACTIVE
+    cron_monitor.next_check_at = slot
+    cron_monitor.save(update_fields=("status", "next_check_at"))
+    enqueues = []
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+    monkeypatch.setattr(
+        "monitoring.tasks.enqueue_monitor_check",
+        lambda **kwargs: enqueues.append(kwargs),
+    )
+
+    assert dispatch_due_checks.func() == 1
+    assert dispatch_due_checks.func() == 0
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.next_check_at == slot + timedelta(minutes=7)
+    assert len(enqueues) == 1
+    assert enqueues[0]["scheduled_for"] == slot
+    assert enqueues[0]["idempotency_key"].startswith(
+        f"monitor-check:{cron_monitor.pk}:scheduled:"
+    )
+
+
+@pytest.mark.django_db
+def test_dispatcher_skips_monitor_not_marked_ready(monkeypatch, cron_monitor):
+    now = timezone.now().replace(microsecond=0)
+    cron_monitor.ready = False
+    cron_monitor.status = Monitor.Status.ACTIVE
+    cron_monitor.next_check_at = now
+    cron_monitor.save(update_fields=("ready", "status", "next_check_at"))
+    enqueues = []
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+    monkeypatch.setattr(
+        "monitoring.tasks.enqueue_monitor_check",
+        lambda **kwargs: enqueues.append(kwargs),
+    )
+
+    assert dispatch_due_checks.func() == 0
+    assert enqueues == []
+
+
+@pytest.mark.django_db
+def test_check_replay_is_idempotent_and_success_resets_failures(
+    monkeypatch,
+    cron_monitor,
+):
+    first_slot = timezone.now().replace(microsecond=0)
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        lambda monitor: HttpCheckOutcome(False, 503, 12, "HTTP 503"),
+    )
+
+    first_check_id = run_monitor_check.func(
+        cron_monitor.pk,
+        first_slot.isoformat(),
+        MonitorCheck.ExecutionMode.SCHEDULED,
+    )
+    replayed_check_id = run_monitor_check.func(
+        cron_monitor.pk,
+        first_slot.isoformat(),
+        MonitorCheck.ExecutionMode.SCHEDULED,
+    )
+
+    cron_monitor.refresh_from_db()
+    assert replayed_check_id == first_check_id
+    assert cron_monitor.checks.count() == 1
+    assert cron_monitor.completed_checks == 1
+    assert cron_monitor.consecutive_failures == 1
+    assert cron_monitor.health == Monitor.Health.DOWN
+
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        lambda monitor: HttpCheckOutcome(True, 204, 8),
+    )
+    run_monitor_check.func(
+        cron_monitor.pk,
+        (first_slot + timedelta(minutes=7)).isoformat(),
+        MonitorCheck.ExecutionMode.SCHEDULED,
+    )
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.checks.count() == 2
+    assert cron_monitor.completed_checks == 2
+    assert cron_monitor.consecutive_failures == 0
+    assert cron_monitor.health == Monitor.Health.UP
+
+
+@pytest.mark.django_db
+def test_http_error_response_is_a_monitor_failure(monkeypatch, cron_monitor):
+    real_client = httpx.Client
+
+    def handler(request):
+        return httpx.Response(503, request=request)
+
+    monkeypatch.setattr(
+        "monitoring.tasks.httpx.Client",
+        lambda **kwargs: real_client(
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        ),
+    )
+
+    outcome = perform_http_check(cron_monitor)
+
+    assert not outcome.success
+    assert outcome.status_code == 503
+    assert "outside the expected range" in outcome.failure_reason
+
+
+@pytest.mark.django_db
+def test_transport_error_is_a_monitor_failure(monkeypatch, cron_monitor):
+    real_client = httpx.Client
+
+    def handler(request):
+        raise httpx.ConnectTimeout("endpoint timed out", request=request)
+
+    monkeypatch.setattr(
+        "monitoring.tasks.httpx.Client",
+        lambda **kwargs: real_client(
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        ),
+    )
+
+    outcome = perform_http_check(cron_monitor)
+
+    assert not outcome.success
+    assert outcome.status_code is None
+    assert "ConnectTimeout" in outcome.failure_reason
+
+
+@pytest.mark.django_db
+def test_database_failure_retries_without_recording_endpoint_failure(
+    monkeypatch,
+    cron_monitor,
+):
+    slot = timezone.now().replace(microsecond=0)
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        lambda monitor: HttpCheckOutcome(True, 200, 5),
+    )
+
+    def fail_create(*args, **kwargs):
+        raise DatabaseError("temporary database failure")
+
+    monkeypatch.setattr(MonitorCheck.objects, "create", fail_create)
+    with pytest.raises(DatabaseError):
+        run_monitor_check.func(
+            cron_monitor.pk,
+            slot.isoformat(),
+            MonitorCheck.ExecutionMode.MANUAL,
+        )
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.checks.count() == 0
+    assert cron_monitor.health == Monitor.Health.UNKNOWN
+    assert cron_monitor.consecutive_failures == 0
+
+
+@pytest.mark.django_db
+def test_run_now_is_available_to_member_but_not_viewer(
+    client,
+    monkeypatch,
+    monitor_users,
+    monitor_workspace,
+    cron_monitor,
+):
+    queued = []
+    monkeypatch.setattr(
+        "monitoring.views.enqueue_ready_monitor_checks",
+        lambda **kwargs: queued.append(kwargs) or "monitoring:test-task",
+    )
+    url = reverse(
+        "monitoring:workspace-run-now",
+        kwargs={"workspace_slug": monitor_workspace.slug},
+    )
+
+    client.force_login(monitor_users["viewer"])
+    assert client.post(url).status_code == 403
+    client.force_login(monitor_users["member"])
+    assert client.post(url).status_code == 302
+    assert len(queued) == 1
+
+
+@pytest.mark.django_db
+def test_completed_monitor_cannot_run_now(
+    client,
+    monitor_users,
+    monitor_workspace,
+    cron_monitor,
+):
+    cron_monitor.status = Monitor.Status.COMPLETED
+    cron_monitor.save(update_fields=("status",))
+    client.force_login(monitor_users["owner"])
+
+    response = client.post(
+        reverse(
+            "monitoring:workspace-run-now",
+            kwargs={"workspace_slug": monitor_workspace.slug},
+        )
+    )
+
+    assert response.status_code == 302
+    assert cron_monitor.checks.count() == 0
+
+
+@pytest.mark.django_db
+def test_dispatcher_completes_monitor_after_end_without_enqueuing(
+    monkeypatch,
+    cron_monitor,
+):
+    now = timezone.now().replace(microsecond=0)
+    cron_monitor.status = Monitor.Status.ACTIVE
+    cron_monitor.next_check_at = now - timedelta(minutes=7)
+    cron_monitor.ends_at = now - timedelta(minutes=1)
+    cron_monitor.save(update_fields=("status", "next_check_at", "ends_at"))
+    enqueues = []
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+    monkeypatch.setattr(
+        "monitoring.tasks.enqueue_monitor_check",
+        lambda **kwargs: enqueues.append(kwargs),
+    )
+
+    assert dispatch_due_checks.func() == 0
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.status == Monitor.Status.COMPLETED
+    assert cron_monitor.next_check_at is None
+    assert enqueues == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_manual_check_executes_through_absurd_once(
+    dj_absurd,
+    monkeypatch,
+    monitor_users,
+    monitor_workspace,
+    cron_monitor,
+):
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        lambda monitor: HttpCheckOutcome(True, 200, 6),
+    )
+
+    queued = enqueue_ready_monitor_checks(
+        actor=monitor_users["owner"],
+        workspace=monitor_workspace,
+    )
+    runs = dj_absurd.drain(queue="monitoring")
+
+    assert queued == 1
+    assert [run.state for run in runs] == ["completed"]
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.checks.count() == 1
+    assert cron_monitor.completed_checks == 0
+    assert cron_monitor.health == Monitor.Health.UP
+
+
+@pytest.mark.django_db(transaction=True)
+def test_absurd_idempotency_collapses_duplicate_scheduled_enqueues(
+    dj_absurd,
+    cron_monitor,
+):
+    slot = timezone.now().replace(microsecond=0)
+    key = f"test-monitor-check:{cron_monitor.pk}:{slot.isoformat()}"
+
+    first = enqueue_monitor_check(
+        monitor_id=cron_monitor.pk,
+        scheduled_for=slot,
+        execution_mode=MonitorCheck.ExecutionMode.SCHEDULED,
+        idempotency_key=key,
+    )
+    second = enqueue_monitor_check(
+        monitor_id=cron_monitor.pk,
+        scheduled_for=slot,
+        execution_mode=MonitorCheck.ExecutionMode.SCHEDULED,
+        idempotency_key=key,
+    )
+
+    assert first.id == second.id

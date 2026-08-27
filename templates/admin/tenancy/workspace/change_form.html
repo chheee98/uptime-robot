@@ -1,0 +1,35 @@
+{% extends "admin/change_form.html" %}
+{% load i18n %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .workspace-monitoring-actions {
+      display: flex;
+      justify-content: flex-start;
+      gap: .75rem;
+      flex-wrap: wrap;
+    }
+    .workspace-monitoring-actions input { float: none; }
+  </style>
+{% endblock %}
+
+{% block after_field_sets %}
+  {{ block.super }}
+  {% if change and has_change_permission %}
+    <fieldset class="module aligned">
+      <h2>{% translate "Workspace monitoring" %}</h2>
+      <div class="form-row">
+        <p>{% translate "Actions apply to every monitor marked Ready. Changes on this form are saved before the action runs." %}</p>
+        {% if not can_operate_workspace_monitoring %}
+          <p class="help">{% translate "Disabled: you must be an Owner or Member of this workspace to operate monitoring." %}</p>
+        {% endif %}
+        <div class="submit-row workspace-monitoring-actions">
+          <input type="submit" name="_run_ready" value="{% translate 'Run all ready URLs now' %}"{% if not can_operate_workspace_monitoring %} disabled aria-disabled="true"{% endif %}>
+          <input type="submit" name="_activate_ready" value="{% translate 'Activate ready schedules' %}"{% if not can_operate_workspace_monitoring %} disabled aria-disabled="true"{% endif %}>
+          <input type="submit" name="_pause_workspace" value="{% translate 'Pause workspace schedules' %}"{% if not can_operate_workspace_monitoring %} disabled aria-disabled="true"{% endif %}>
+        </div>
+      </div>
+    </fieldset>
+  {% endif %}
+{% endblock %}

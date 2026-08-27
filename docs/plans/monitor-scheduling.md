@@ -4,11 +4,22 @@
 
 Monitor execution supports two scheduling modes:
 
-- **Manual**: a user starts a check with the **Run now** action.
+- **Manual**: a workspace **Run all ready URLs now** action starts a check for every
+  Ready URL.
 - **Cron**: the system starts checks automatically from a cron expression.
 
 This keeps the scheduling model small. Recurring intervals are expressed through cron
 rather than represented as a third scheduling mode.
+
+Each monitor also has a **Ready** checkbox. Workspace-level monitoring actions include
+only Ready URLs. Owners and Members run all Ready URLs immediately or activate all
+Ready cron schedules with one action; pausing the workspace stops every active cron
+schedule so no active URL is stranded after its Ready checkbox is cleared.
+
+The three workspace actions—**Run all ready URLs now**, **Activate ready schedules**,
+and **Pause workspace schedules**—are available on both the application dashboard and
+the Django admin Workspace form. Admin form actions save workspace and inline monitor
+changes before executing, so a newly changed Ready checkbox applies immediately.
 
 ## Cron configuration
 
@@ -47,7 +58,8 @@ ends_at: null
 max_checks: null
 ```
 
-This runs every five minutes until a user pauses the monitor.
+This runs every five minutes while the URL remains Ready and until a user pauses the
+workspace schedules.
 
 ## Monitor lifecycle
 
@@ -57,13 +69,14 @@ draft -> active -> paused
 ```
 
 - `draft`: configuration can be tested but no cron checks are dispatched.
-- `active`: scheduled checks are eligible to run.
-- `paused`: automatic checks are suspended by a user and may later be resumed.
+- `active`: scheduled checks are eligible to run while the monitor is Ready.
+- `paused`: automatic checks are suspended by a workspace action and may later be
+  activated again if the monitor is Ready.
 - `completed`: the date or maximum-check limit was reached.
 
-The **Run now** action is available for draft, active, and paused monitors. It creates a
-manual operational check without activating or resuming the monitor and without
-altering its cron schedule.
+The workspace **Run all ready URLs now** action includes Ready draft, active, and paused
+monitors. It creates a manual operational check for each without activating or
+resuming it and without altering its cron schedule.
 
 ## Dispatch
 

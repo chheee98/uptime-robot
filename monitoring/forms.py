@@ -7,6 +7,7 @@ class MonitorForm(forms.ModelForm):
     class Meta:
         model = Monitor
         fields = (
+            "ready",
             "name",
             "url",
             "schedule_mode",
@@ -37,3 +38,13 @@ class MonitorForm(forms.ModelForm):
             cleaned_data["ends_at"] = None
             cleaned_data["max_checks"] = None
         return cleaned_data
+
+    def save(self, commit=True):
+        monitor = super().save(commit=False)
+        if not monitor.ready and monitor.status == Monitor.Status.ACTIVE:
+            monitor.status = Monitor.Status.PAUSED
+            monitor.next_check_at = None
+        if commit:
+            monitor.save()
+            self.save_m2m()
+        return monitor

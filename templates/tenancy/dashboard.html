@@ -13,9 +13,25 @@
       <a href="{% url 'tenancy:channels' workspace.slug %}">Email channels</a>
     </p>
   {% endif %}
+  {% if membership.role != "viewer" %}
+    <h2>Workspace monitoring</h2>
+    <p>Actions apply to every monitor marked Ready.</p>
+    <div class="actions">
+      <form method="post" action="{% url 'monitoring:workspace-run-now' workspace.slug %}">
+        {% csrf_token %}<button type="submit">Run all ready URLs now</button>
+      </form>
+      <form method="post" action="{% url 'monitoring:workspace-activate' workspace.slug %}">
+        {% csrf_token %}<button type="submit">Activate ready schedules</button>
+      </form>
+      <form method="post" action="{% url 'monitoring:workspace-pause' workspace.slug %}">
+        {% csrf_token %}<button type="submit">Pause workspace schedules</button>
+      </form>
+    </div>
+  {% endif %}
   <h2>Monitor summary</h2>
   <div class="cards">
     <div class="card"><strong>{{ monitor_summary.total }}</strong>Total</div>
+    <div class="card"><strong>{{ monitor_summary.ready_urls }}</strong>Ready URLs</div>
     <div class="card"><strong>{{ monitor_summary.up }}</strong>Up</div>
     <div class="card"><strong>{{ monitor_summary.down }}</strong>Down</div>
     <div class="card"><strong>{{ monitor_summary.active }}</strong>Active schedules</div>
@@ -23,7 +39,7 @@
   <h2>Recently updated</h2>
   <ul>
     {% for monitor in recent_monitors %}
-      <li><a href="{% url 'monitoring:detail' workspace.slug monitor.pk %}">{{ monitor.name }}</a> — {{ monitor.get_health_display }}</li>
+      <li><a href="{% url 'monitoring:detail' workspace.slug monitor.pk %}">{{ monitor.name }}</a> — {% if monitor.ready %}Ready{% else %}Not ready{% endif %} · {{ monitor.get_health_display }}</li>
     {% empty %}<li>No monitors configured.</li>{% endfor %}
   </ul>
 {% endblock %}

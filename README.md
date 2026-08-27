@@ -3,10 +3,10 @@
 A multi-tenant uptime monitoring and incident-management application built with
 Django 6, PostgreSQL, psycopg 3, and django-absurd.
 
-Phases 1 through 3 provide the runnable task-processing foundation plus accounts,
+Phases 1 through 4 provide the runnable task-processing foundation plus accounts,
 workspaces, role-based access, monitoring defaults, email-channel management, and the
-monitoring dashboard and configuration domain. HTTP execution and incident behavior
-are added in subsequent phases.
+monitoring dashboard, scheduling, and HTTP check execution. Incident behavior is added
+in subsequent phases.
 
 ## Requirements
 
@@ -100,8 +100,8 @@ already-running workflow in place.
 ## Current runtime topology
 
 - `migrate` is a one-shot dependency of every application process.
-- `beat` is the only scheduler instance and dispatches a placeholder monitoring task
-  every 30 seconds.
+- `beat` is the only scheduler instance and dispatches due monitor checks every 30
+  seconds.
 - `worker-monitoring` consumes the `monitoring` queue.
 - `worker-incidents` consumes the `incidents` queue.
 - Email uses SMTP only; Mailpit captures development messages.
@@ -114,5 +114,11 @@ already-running workflow in place.
   ready for monitor and incident views.
 - Tenant URLs and tenant-owned object lookups are always scoped through membership.
 - Transactional membership services prevent removing or demoting the final Owner.
-- Owners and Members can configure manual or cron monitors, pause or resume cron
-  schedules, and review check history; Viewers have read-only access.
+- Owners and Members can configure manual or cron monitors, mark URLs Ready, operate
+  schedules for the whole workspace, and review check history; Viewers have read-only
+  access.
+- Owners and Members can queue immediate checks for all Ready URLs. Active Ready cron
+  monitors are claimed without blocking concurrent dispatchers, and every scheduled
+  slot is idempotent.
+- Monitoring workers execute bounded HTTP requests, persist outcomes, and atomically
+  update health, completed-check counts, and consecutive failures.

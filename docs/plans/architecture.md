@@ -61,7 +61,7 @@ superusers retain global operational access.
 | Capability | Owner | Member | Viewer |
 | --- | :---: | :---: | :---: |
 | View dashboards, monitors, checks, and incidents | Yes | Yes | Yes |
-| Create, edit, pause, and resume monitors | Yes | Yes | No |
+| Configure URLs and run/activate/pause workspace monitoring | Yes | Yes | No |
 | Acknowledge incidents | Yes | Yes | No |
 | Manage workspace monitoring defaults | Yes | No | No |
 | Manage email notification channels | Yes | No | No |
@@ -99,7 +99,8 @@ The application prevents removal or demotion of the final Owner in a workspace.
 
 `Monitor`
 
-- Workspace, name, validated HTTP or HTTPS URL, lifecycle status, and health.
+- Workspace, name, validated HTTP or HTTPS URL, Ready participation flag, lifecycle
+  status, and health.
 - Manual or cron execution with optional date/count limits.
 - Optional cron, timeout, and failure-threshold overrides with workspace defaults.
 - Expected HTTP status range.
@@ -143,7 +144,7 @@ django-absurd beat schedule enqueues `dispatch_due_checks` every 30 seconds.
 
 The dispatcher:
 
-1. Selects enabled, due monitors in a short transaction using
+1. Selects Ready, active, due monitors in a short transaction using
    `select_for_update(skip_locked=True)`.
 2. Advances each monitor's `next_check_at` to its next cron occurrence without drift.
 3. Enqueues one `check_monitor` task per scheduled slot.
@@ -226,7 +227,12 @@ The initial interface is intentionally small and server rendered:
 
 - Authentication and workspace switcher.
 - Workspace summary with up/down counts and active incidents.
-- Monitor list, create/edit form, pause/resume action, and recent checks.
+- Monitor list, create/edit form, workspace-level run/activate/pause actions, and recent
+  checks.
+- The Django admin Workspace form mirrors those three actions and persists inline Ready
+  changes before executing an action. The controls are visibly disabled for an
+  administrator who is not an Owner or Member of that workspace, while service-level
+  RBAC remains authoritative.
 - Incident list, incident detail, and acknowledgment form.
 - Owner-only workspace settings, members, and email-channel pages.
 - Django admin for operational access, including django-absurd's read-only queue data.

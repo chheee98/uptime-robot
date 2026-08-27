@@ -63,7 +63,13 @@ Acceptance tests:
 - Implement Monitor and MonitorCheck with database constraints and indexes.
 - Resolve effective monitor configuration from monitor overrides and workspace defaults.
 - Validate URLs and expected status configuration.
-- Build monitor list, create, edit, pause/resume, and check-history pages.
+- Add a Ready participation checkbox to each monitor.
+- Build monitor list, create/edit, workspace-level run/activate/pause, and check-history
+  pages.
+- Expose the same workspace monitoring actions on both the application dashboard and
+  the Django admin Workspace form; admin actions save inline Ready changes first.
+- Render admin monitoring actions disabled, with an explanation, when the signed-in
+  administrator is not an Owner or Member of that workspace.
 - Build the workspace dashboard summary.
 - Add admin registrations and useful filters.
 
@@ -73,10 +79,13 @@ Acceptance tests:
 - Monitor overrides take precedence when present.
 - Tenant filtering is enforced on every monitor and check view.
 - Viewers have read-only access and Owners/Members can manage monitors.
+- Workspace actions include only Ready URLs, except workspace pause which stops every
+  active cron schedule.
 
 ## Phase 4: Scheduling and HTTP checks
 
 - Add the static 30-second dispatcher beat schedule.
+- Add workspace-level Run now, Activate schedules, and Pause schedules actions.
 - Claim due monitors with short `skip_locked` transactions.
 - Advance `next_check_at` without schedule drift.
 - Enqueue check tasks with slot-based idempotency keys.
@@ -92,6 +101,8 @@ Acceptance tests:
 - HTTP error responses and transport failures count as monitor failures.
 - Internal database errors retry without being misreported as endpoint failures.
 - A successful check resets consecutive failures.
+- Run now queues all Ready non-completed URLs without changing their cron lifecycle.
+- Automatic dispatch ignores URLs not marked Ready.
 
 ## Phase 5: Incident lifecycle
 

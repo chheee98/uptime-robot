@@ -56,9 +56,10 @@ def dashboard(request: HttpRequest, workspace_slug: str) -> HttpResponse:
     workspace = request.workspace
     summary = workspace.monitors.aggregate(
         total=Count("id"),
+        ready_urls=Count("id", filter=Q(ready=True)),
         up=Count("id", filter=Q(health="up")),
         down=Count("id", filter=Q(health="down")),
-        active=Count("id", filter=Q(status="active")),
+        active=Count("id", filter=Q(ready=True, status="active")),
     )
     return render(
         request,

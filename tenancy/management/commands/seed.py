@@ -173,6 +173,7 @@ class Command(BaseCommand):
                     workspace=workspace,
                     name=name,
                     defaults={
+                        "ready": True,
                         "url": url,
                         "schedule_mode": schedule_mode,
                         "status": Monitor.Status.DRAFT,

@@ -7,17 +7,18 @@
     <p><a href="{% url 'monitoring:create' workspace.slug %}">Create monitor</a></p>
   {% endif %}
   <table>
-    <thead><tr><th>Name</th><th>Mode</th><th>Status</th><th>Health</th><th>Next check</th></tr></thead>
+    <thead><tr><th>Name</th><th>Ready</th><th>Mode</th><th>Status</th><th>Health</th><th>Next check</th></tr></thead>
     <tbody>
       {% for monitor in monitors %}
         <tr>
           <td><a href="{% url 'monitoring:detail' workspace.slug monitor.pk %}">{{ monitor.name }}</a></td>
+          <td>{% if monitor.ready %}Yes{% else %}No{% endif %}</td>
           <td>{{ monitor.get_schedule_mode_display }}</td>
           <td>{{ monitor.get_status_display }}</td>
           <td>{{ monitor.get_health_display }}</td>
           <td>{{ monitor.next_check_at|default:"—" }}</td>
         </tr>
-      {% empty %}<tr><td colspan="5">No monitors configured.</td></tr>{% endfor %}
+      {% empty %}<tr><td colspan="6">No monitors configured.</td></tr>{% endfor %}
     </tbody>
   </table>
 {% endblock %}

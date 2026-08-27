@@ -30,6 +30,7 @@ def test_seed_command_creates_repeatable_demo_tenant_data():
     assert demo_memberships.count() == 18
     assert demo_channels.count() == 6
     assert demo_monitors.count() == 8
+    assert demo_monitors.filter(ready=True).count() == 8
     assert all(
         workspace.memberships.filter(
             role=WorkspaceMembership.Role.OWNER
