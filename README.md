@@ -3,8 +3,9 @@
 A multi-tenant uptime monitoring and incident-management application built with
 Django 6, PostgreSQL, psycopg 3, and django-absurd.
 
-Phase 1 provides the runnable project and task-processing foundation. Workspace,
-monitoring, and incident behavior are added in subsequent phases.
+Phases 1 and 2 provide the runnable task-processing foundation plus accounts,
+workspaces, role-based access, monitoring defaults, and email-channel management.
+Monitoring and incident behavior are added in subsequent phases.
 
 ## Requirements
 
@@ -30,6 +31,7 @@ starts the web server, one beat scheduler, and dedicated monitoring and incident
 workers.
 
 - Application: <http://localhost:8000/>
+- Workspace list: <http://localhost:8000/workspaces/>
 - Health check: <http://localhost:8000/healthz/>
 - Django admin: <http://localhost:8000/admin/>
 - Mailpit: <http://localhost:8025/>
@@ -39,6 +41,16 @@ Create an administrator after the stack is running:
 ```console
 docker compose exec web python manage.py createsuperuser
 ```
+
+Create repeatable demo data with 12 users and four workspaces:
+
+```console
+docker compose exec web python manage.py seed
+```
+
+The seeded admin login is `demo-admin` / `demo12345`. Pass
+`--password your-development-password` to use a different password. Running the command
+again updates the same `demo-*` records without creating duplicates.
 
 Useful operational checks:
 
@@ -59,6 +71,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env
 python manage.py migrate
+python manage.py seed
 python manage.py runserver
 ```
 
@@ -91,3 +104,12 @@ already-running workflow in place.
 - `worker-monitoring` consumes the `monitoring` queue.
 - `worker-incidents` consumes the `incidents` queue.
 - Email uses SMTP only; Mailpit captures development messages.
+
+## Current application behavior
+
+- A signed-in user can create and switch among multiple workspaces.
+- Owners manage workspace defaults, members, roles, and email channels.
+- Members and Viewers can access workspace dashboards, with reusable RBAC capabilities
+  ready for monitor and incident views.
+- Tenant URLs and tenant-owned object lookups are always scoped through membership.
+- Transactional membership services prevent removing or demoting the final Owner.

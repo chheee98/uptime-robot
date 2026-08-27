@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Email channels · {{ workspace.name }}{% endblock %}
+{% block content %}
+  <h1>{{ workspace.name }} email channels</h1>
+  <table>
+    <thead><tr><th>Name</th><th>Recipient</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for channel in channels %}
+        <tr>
+          <td>{{ channel.name }}</td><td>{{ channel.recipient }}</td>
+          <td>{% if channel.enabled %}Enabled{% else %}Disabled{% endif %}</td>
+          <td>
+            <form method="post" action="{% url 'tenancy:channel-toggle' workspace.slug channel.pk %}">
+              {% csrf_token %}<button type="submit">Toggle</button>
+            </form>
+            <a href="{% url 'tenancy:channel-edit' workspace.slug channel.pk %}">Edit</a>
+            <form method="post" action="{% url 'tenancy:channel-remove' workspace.slug channel.pk %}">
+              {% csrf_token %}<button type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% empty %}<tr><td colspan="4">No email channels.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h2>Add email channel</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Add channel</button>
+  </form>
+{% endblock %}

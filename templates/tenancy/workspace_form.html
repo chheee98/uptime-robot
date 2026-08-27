@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Create workspace · Uptime Robot{% endblock %}
+{% block content %}
+  <h1>Create workspace</h1>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Create workspace</button>
+  </form>
+{% endblock %}

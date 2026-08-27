@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ workspace.name }} · Uptime Robot{% endblock %}
+{% block content %}
+  <h1>{{ workspace.name }}</h1>
+  <p>Your role: <strong>{{ membership.get_role_display }}</strong></p>
+  <p>Timezone: {{ workspace.timezone }}</p>
+  <p>Default schedule: <code>{{ workspace.default_cron_expression }}</code></p>
+  {% if membership.role == "owner" %}
+    <p>
+      <a href="{% url 'tenancy:settings' workspace.slug %}">Settings</a> ·
+      <a href="{% url 'tenancy:members' workspace.slug %}">Members</a> ·
+      <a href="{% url 'tenancy:channels' workspace.slug %}">Email channels</a>
+    </p>
+  {% endif %}
+  <p class="muted">Monitor and incident summaries arrive in later phases.</p>
+{% endblock %}

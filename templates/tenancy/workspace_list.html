@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Workspaces · Uptime Robot{% endblock %}
+{% block content %}
+  <h1>Your workspaces</h1>
+  <p><a href="{% url 'tenancy:workspace-create' %}">Create workspace</a></p>
+  <ul>
+    {% for membership in memberships %}
+      <li>
+        <a href="{% url 'tenancy:dashboard' membership.workspace.slug %}">{{ membership.workspace.name }}</a>
+        <span class="muted">{{ membership.get_role_display }}</span>
+      </li>
+    {% empty %}
+      <li>No workspaces yet.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

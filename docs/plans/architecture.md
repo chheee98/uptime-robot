@@ -82,7 +82,7 @@ The application prevents removal or demotion of the final Owner in a workspace.
 
 - Name and unique slug.
 - IANA timezone name.
-- Default check interval, request timeout, and consecutive-failure threshold.
+- Default cron expression, request timeout, and consecutive-failure threshold.
 - Creation and modification timestamps.
 
 `WorkspaceMembership`
@@ -100,7 +100,8 @@ The application prevents removal or demotion of the final Owner in a workspace.
 `Monitor`
 
 - Workspace, name, HTTP or HTTPS URL, and enabled flag.
-- Optional interval, timeout, and failure-threshold overrides.
+- Cron scheduling with optional date/count limits, plus timeout and failure-threshold
+  overrides.
 - Expected HTTP status range.
 - Next scheduled check, last check time, last outcome, and consecutive failures.
 
@@ -144,7 +145,7 @@ The dispatcher:
 
 1. Selects enabled, due monitors in a short transaction using
    `select_for_update(skip_locked=True)`.
-2. Advances each monitor's `next_check_at` according to its effective interval.
+2. Advances each monitor's `next_check_at` to its next cron occurrence without drift.
 3. Enqueues one `check_monitor` task per scheduled slot.
 4. Uses `monitor-check:<monitor-id>:<scheduled-slot>` as the enqueue idempotency key.
 

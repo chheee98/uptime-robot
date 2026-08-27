@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Uptime Robot{% endblock %}</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 72rem; margin: 0 auto; padding: 1.5rem; }
+      nav { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+      nav form, td form { display: inline; }
+      main { margin-top: 2rem; }
+      label { display: block; margin-top: .8rem; }
+      input, select, button { padding: .45rem; }
+      table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+      th, td { text-align: left; border-bottom: 1px solid #8886; padding: .65rem; }
+      .messages { padding: 0; }
+      .messages li { list-style: none; padding: .7rem; background: #39834a33; }
+      .errorlist { color: #d33; }
+      .muted { opacity: .7; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Primary navigation">
+      <a href="{% url 'index' %}">Uptime Robot</a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'tenancy:workspace-list' %}">Workspaces</a>
+        {% for nav_membership in workspace_navigation %}
+          <form method="post" action="{% url 'tenancy:workspace-switch' nav_membership.workspace.slug %}">
+            {% csrf_token %}
+            <button type="submit">{{ nav_membership.workspace.name }}</button>
+          </form>
+        {% endfor %}
+        <form method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button type="submit">Sign out</button>
+        </form>
+      {% endif %}
+    </nav>
+    {% if messages %}
+      <ul class="messages">
+        {% for message in messages %}<li>{{ message }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    <main>{% block content %}{% endblock %}</main>
+  </body>
+</html>

@@ -4,11 +4,11 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 
-def test_runtime_index(client):
+def test_runtime_index_redirects_to_login(client):
     response = client.get(reverse("index"))
 
-    assert response.status_code == 200
-    assert response.json()["status"] == "runtime ready"
+    assert response.status_code == 302
+    assert response.url.startswith(reverse("login"))
 
 
 @pytest.mark.django_db
@@ -35,4 +35,3 @@ def test_absurd_runtime_declares_both_queues_and_scheduler():
 
 def test_custom_user_model_is_established():
     assert get_user_model()._meta.label == "accounts.User"
-
