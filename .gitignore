@@ -1,0 +1,44 @@
+# Virtual environments
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.Python
+
+# Test, type-check, and coverage output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit*.xml
+
+# Django runtime files
+*.log
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Editors
+.idea/
+.vscode/
+.zed/
+*.swp
+*.swo
+*~
+
+# Operating systems
+.DS_Store
+Thumbs.db

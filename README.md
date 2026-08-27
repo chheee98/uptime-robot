@@ -1,20 +1,75 @@
 # Uptime Robot
 
-A planned multi-tenant uptime monitoring and incident-management application built
-with Django 6, PostgreSQL, psycopg 3, and django-absurd.
+A multi-tenant uptime monitoring and incident-management application built with
+Django 6, PostgreSQL, psycopg 3, and django-absurd.
 
-The application installs a pinned django-absurd release from PyPI and does not depend
-on a local source checkout.
+Phase 1 provides the runnable project and task-processing foundation. Workspace,
+monitoring, and incident behavior are added in subsequent phases.
 
-Local development uses the conventional virtual-environment workflow:
+## Requirements
+
+- Python 3.12 or newer
+- PostgreSQL
+- Docker with Compose (recommended)
+
+Dependencies are pinned in `requirements.txt`. The project installs the released
+`django-absurd` package from PyPI and never imports the adjacent source checkout.
+
+## Run with Docker Compose
+
+```console
+cp .env.example .env
+docker compose up --build
+```
+
+If a default host port is occupied, override `APP_PORT`, `MAILPIT_UI_PORT`,
+`MAILPIT_SMTP_PORT`, or `POSTGRES_PORT_PUBLISHED` in `.env`.
+
+Compose starts PostgreSQL, applies migrations and provisions both Absurd queues, then
+starts the web server, one beat scheduler, and dedicated monitoring and incident
+workers.
+
+- Application: <http://localhost:8000/>
+- Health check: <http://localhost:8000/healthz/>
+- Django admin: <http://localhost:8000/admin/>
+- Mailpit: <http://localhost:8025/>
+
+Create an administrator after the stack is running:
+
+```console
+docker compose exec web python manage.py createsuperuser
+```
+
+Useful operational checks:
+
+```console
+docker compose run --rm web python manage.py check
+docker compose run --rm web python manage.py check django_absurd
+docker compose run --rm web python manage.py absurd_sync_queues --check
+docker compose run --rm test pytest
+```
+
+## Local development
+
+PostgreSQL is required; there is intentionally no SQLite fallback.
 
 ```console
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+python manage.py runserver
 ```
 
-The project does not use uv for dependency management.
+When running outside Compose, set `POSTGRES_HOST=127.0.0.1` and point the email
+settings at a reachable SMTP server. Run the task processes separately:
+
+```console
+python manage.py absurd_beat
+python manage.py absurd_worker --queue monitoring --concurrency 4
+python manage.py absurd_worker --queue incidents --concurrency 2
+```
 
 ## Planning documents
 
@@ -27,3 +82,12 @@ The project does not use uv for dependency management.
 These documents are the implementation baseline. Changes to durable workflow step
 names or ordering require a new versioned workflow task rather than modifying an
 already-running workflow in place.
+
+## Current runtime topology
+
+- `migrate` is a one-shot dependency of every application process.
+- `beat` is the only scheduler instance and dispatches a placeholder monitoring task
+  every 30 seconds.
+- `worker-monitoring` consumes the `monitoring` queue.
+- `worker-incidents` consumes the `incidents` queue.
+- Email uses SMTP only; Mailpit captures development messages.
