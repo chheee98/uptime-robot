@@ -14,6 +14,7 @@ class WorkspaceCreateForm(forms.ModelForm):
             "default_cron_expression",
             "default_request_timeout_seconds",
             "default_failure_threshold",
+            "incident_auto_close_minutes",
         )
 
 
@@ -26,6 +27,7 @@ class WorkspaceSettingsForm(forms.ModelForm):
             "default_cron_expression",
             "default_request_timeout_seconds",
             "default_failure_threshold",
+            "incident_auto_close_minutes",
         )
 
 

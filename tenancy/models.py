@@ -5,6 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils.text import slugify
 
 
 def validate_timezone(value: str) -> None:
@@ -19,9 +20,28 @@ def validate_cron_expression(value: str) -> None:
         raise ValidationError("Enter a valid five-field cron expression.")
 
 
+def generate_unique_workspace_slug(name: str) -> str:
+    base = slugify(name)[:80] or "workspace"
+    candidate = base
+    sequence = 2
+    while Workspace.objects.filter(slug=candidate).exists():
+        suffix = f"-{sequence}"
+        candidate = f"{base[: 80 - len(suffix)]}{suffix}"
+        sequence += 1
+    return candidate
+
+
 class Workspace(models.Model):
     name = models.CharField(max_length=120)
-    slug = models.SlugField(max_length=80, unique=True)
+    slug = models.SlugField(
+        max_length=80,
+        unique=True,
+        blank=True,
+        help_text=(
+            "Optional when creating a workspace. If blank, a unique value is "
+            "generated from the name. The slug cannot be changed later."
+        ),
+    )
     timezone = models.CharField(
         max_length=64,
         default="UTC",
@@ -41,6 +61,14 @@ class Workspace(models.Model):
         default=3,
         validators=[MinValueValidator(1), MaxValueValidator(100)],
     )
+    incident_auto_close_minutes = models.PositiveIntegerField(
+        default=1440,
+        validators=[MinValueValidator(1), MaxValueValidator(10080)],
+        help_text=(
+            "Automatically close a recovered, unacknowledged incident after this "
+            "many minutes. The default is 1440 minutes (24 hours)."
+        ),
+    )
     users = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         through="WorkspaceMembership",
@@ -54,6 +82,17 @@ class Workspace(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk:
+            original_slug = type(self).objects.only("slug").get(pk=self.pk).slug
+            if self.slug != original_slug:
+                raise ValidationError(
+                    {"slug": "The workspace slug cannot be changed after creation."}
+                )
+        elif not self.slug:
+            self.slug = generate_unique_workspace_slug(self.name)
+        super().save(*args, **kwargs)
 
 
 class WorkspaceMembership(models.Model):

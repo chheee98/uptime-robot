@@ -112,6 +112,7 @@ MAILERS = {
             "username": os.getenv("EMAIL_HOST_USER", ""),
             "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
             "use_tls": env_bool("EMAIL_USE_TLS", default=False),
+            "use_ssl": env_bool("EMAIL_USE_SSL", default=False),
             "timeout": int(os.getenv("EMAIL_TIMEOUT", "10")),
         },
     }
@@ -119,6 +120,7 @@ MAILERS = {
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL", "Uptime Robot <uptime@example.test>"
 )
+APP_BASE_URL = os.getenv("APP_BASE_URL", "http://localhost:8000")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -133,7 +135,12 @@ TASKS = {
                     "task": "monitoring.tasks.dispatch_due_checks",
                     "cron": "*/30 * * * * *",
                     "queue": "monitoring",
-                }
+                },
+                "close-due-recovered-incidents": {
+                    "task": "incidents.tasks.close_due_recovered_incidents",
+                    "cron": "0 * * * * *",
+                    "queue": "incidents",
+                },
             },
         },
     }

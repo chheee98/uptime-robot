@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+  <body>
+    <h1>{{ monitor.name }} is down</h1>
+    <p><strong>Workspace:</strong> {{ workspace.name }}</p>
+    <p><strong>URL:</strong> <a href="{{ monitor.url }}">{{ monitor.url }}</a></p>
+    <p><strong>Opened:</strong> {{ opened_at_local }}</p>
+    <p><strong>Failure:</strong> {{ incident.failure_summary }}</p>
+    <p><a href="{{ incident_url }}">View incident</a></p>
+  </body>
+</html>

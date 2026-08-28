@@ -1,0 +1,12 @@
+{{ monitor.name }} has recovered
+
+Monitoring observed that this endpoint was down for approximately {{ detected_downtime }} before it recovered automatically.
+
+Workspace: {{ workspace.name }}
+URL: {{ monitor.url }}
+First observed failure: {{ first_failure_at_local }}
+Incident opened (failure threshold reached): {{ opened_at_local }}
+Recovery confirmed: {{ recovered_at_local }}
+Initial failure: {{ incident.failure_summary }}
+
+View incident: {{ incident_url }}

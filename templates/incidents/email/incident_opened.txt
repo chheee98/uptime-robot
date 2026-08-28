@@ -1,0 +1,8 @@
+{{ monitor.name }} is down
+
+Workspace: {{ workspace.name }}
+URL: {{ monitor.url }}
+Opened: {{ opened_at_local }}
+Failure: {{ incident.failure_summary }}
+
+View incident: {{ incident_url }}

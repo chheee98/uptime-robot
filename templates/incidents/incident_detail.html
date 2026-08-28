@@ -18,12 +18,38 @@
     </dd>
     <dt>Recovered</dt><dd>{{ incident.recovered_at|default:"Not yet" }}</dd>
     <dt>Closed</dt><dd>{{ incident.closed_at|default:"Not yet" }}</dd>
+    <dt>Automatic close due</dt><dd>{{ incident.auto_close_due_at|default:"Not scheduled" }}</dd>
+    <dt>Automatically closed</dt><dd>{{ incident.auto_closed_at|default:"No" }}</dd>
     <dt>Workflow task</dt><dd><code>{{ incident.workflow_task_id }}</code></dd>
   </dl>
-  {% if not incident.acknowledged_at and membership.role != "viewer" %}
+  {% if not incident.acknowledged_at and not incident.closed_at and membership.role != "viewer" %}
     <form method="post" action="{% url 'incidents:acknowledge' workspace.slug incident.pk %}">
       {% csrf_token %}
       <button type="submit">Acknowledge incident</button>
     </form>
   {% endif %}
+  <h2>Email deliveries</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Message</th><th>Channel</th><th>Recipient</th><th>State</th>
+        <th>Attempts</th><th>Sent</th><th>Last error</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for delivery in deliveries %}
+        <tr>
+          <td>{{ delivery.get_message_kind_display }}</td>
+          <td>{{ delivery.channel_name }}</td>
+          <td>{{ delivery.recipient }}</td>
+          <td>{{ delivery.get_state_display }}</td>
+          <td>{{ delivery.attempt_count }}</td>
+          <td>{{ delivery.sent_at|default:"—" }}</td>
+          <td>{{ delivery.last_error|default:"—" }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7">No email deliveries.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
 {% endblock %}

@@ -127,6 +127,7 @@ def update_workspace(*, actor: Any, workspace: Workspace, **changes: Any) -> Wor
         "default_cron_expression",
         "default_request_timeout_seconds",
         "default_failure_threshold",
+        "incident_auto_close_minutes",
     }
     unknown_fields = set(changes) - allowed_fields
     if unknown_fields:

@@ -1,0 +1,155 @@
+# Development guide
+
+This guide contains the setup, runtime, and verification information for contributors.
+See the project [README](../README.md) for the business concepts and incident flow.
+
+## Stack and requirements
+
+- Python 3.12 or newer
+- Django 6.1
+- PostgreSQL and psycopg 3; there is intentionally no SQLite fallback
+- django-absurd 1.0.0 from PyPI
+- Docker with Compose for the recommended development runtime
+
+Dependencies are pinned in `requirements.txt`. The adjacent `django-absurd` source
+checkout is for reference and is not imported by this application.
+
+## Docker Compose setup
+
+```console
+cp .env.example .env
+docker compose up --build
+```
+
+If a default host port is occupied, override `APP_PORT`, `MAILPIT_UI_PORT`,
+`MAILPIT_SMTP_PORT`, or `POSTGRES_PORT_PUBLISHED` in `.env`.
+
+Available development endpoints:
+
+- Application: <http://localhost:8000/>
+- Workspaces: <http://localhost:8000/workspaces/>
+- Health check: <http://localhost:8000/healthz/>
+- Django admin: <http://localhost:8000/admin/>
+- Mailpit: <http://localhost:8025/>
+
+Create an administrator:
+
+```console
+docker compose exec web python manage.py createsuperuser
+```
+
+Create repeatable demo data with 12 users, four workspaces, and eight monitors:
+
+```console
+docker compose exec web python manage.py seed
+```
+
+The seeded administrator is `demo-admin` / `demo12345`. Use
+`--password your-development-password` to select another password. Re-running the
+command updates the same `demo-*` records without duplicating them.
+
+## Local setup
+
+```console
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+python manage.py seed
+python manage.py runserver
+```
+
+When running outside Compose, set `POSTGRES_HOST=127.0.0.1` and configure a reachable
+SMTP server. Start the background processes in separate terminals:
+
+```console
+python manage.py absurd_beat
+python manage.py absurd_worker --queue monitoring --concurrency 4
+python manage.py absurd_worker --queue incidents --concurrency 2
+```
+
+## Runtime services
+
+- `db`: PostgreSQL persistence for application and django-absurd state.
+- `migrate`: one-shot migration and Absurd queue provisioning dependency.
+- `web`: Django application server.
+- `beat`: the single scheduler. It dispatches due monitor checks every 30 seconds and
+  reconciles overdue recovered incidents every minute.
+- `worker-monitoring`: consumes scheduled and manual endpoint checks from the
+  `monitoring` queue.
+- `worker-incidents`: consumes incident workflows and email delivery from the
+  `incidents` queue.
+- `mailpit`: captures development SMTP messages.
+
+## Monitoring local services
+
+Set `MONITOR_ALLOW_LOOPBACK_TARGETS=true` to allow `localhost`, `*.localhost`,
+`127.0.0.1`, and `::1` targets during development. Keep it false in production.
+
+Inside Docker, `localhost` refers to the monitoring worker container. Use
+`host.docker.internal` when the monitored server runs directly on the host machine.
+The monitored server must also accept that hostname; otherwise Django may return HTTP
+400 because of its `ALLOWED_HOSTS` configuration.
+
+## Email configuration
+
+Mailpit is the default SMTP server. To send to real addresses, replace the email
+settings in `.env`. A typical STARTTLS configuration is:
+
+```dotenv
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=uptime@example.com
+EMAIL_HOST_PASSWORD=provider-app-password
+EMAIL_USE_TLS=true
+EMAIL_USE_SSL=false
+EMAIL_TIMEOUT=10
+DEFAULT_FROM_EMAIL=Uptime Robot <uptime@example.com>
+```
+
+Use the provider's SMTP username and app password. Enable only one of
+`EMAIL_USE_TLS` and `EMAIL_USE_SSL`; implicit TLS commonly uses port 465 with
+`EMAIL_USE_SSL=true`. Restart `worker-incidents` after changing email settings because
+that process sends messages.
+
+## Migrations and durable workflows
+
+Apply migrations after pulling model changes:
+
+```console
+python manage.py migrate
+```
+
+The user normally runs Docker lifecycle and migration commands so they can observe
+the process. AI contributors should provide those commands instead of running them
+unless explicitly asked.
+
+Released durable workflow history is compatible with its recorded checkpoint names
+and order. Do not change `incident_workflow_v1` incompatibly; create a new versioned
+workflow for a new sequence.
+
+## Verification
+
+Local verification:
+
+```console
+.venv/bin/pytest -q
+.venv/bin/python manage.py check
+.venv/bin/python manage.py makemigrations --check --dry-run
+git diff --check
+```
+
+Equivalent Compose checks:
+
+```console
+docker compose run --rm web python manage.py check
+docker compose run --rm web python manage.py check django_absurd
+docker compose run --rm web python manage.py absurd_sync_queues --check
+docker compose run --rm test pytest
+```
+
+Workflow tests use PostgreSQL transaction support, the `dj_absurd` fixture, queue
+draining, emitted events, and frozen time. HTTP and SMTP must be mocked; automated
+tests must not contact real external services.
+

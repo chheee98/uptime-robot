@@ -87,8 +87,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
         "timezone",
         "default_cron_expression",
         "default_failure_threshold",
+        "incident_auto_close_minutes",
     )
     search_fields = ("name", "slug")
+
+    def get_readonly_fields(
+        self,
+        request: HttpRequest,
+        obj: Workspace | None = None,
+    ) -> tuple[str, ...]:
+        return ("slug",) if obj is not None else ()
 
     def render_change_form(
         self,

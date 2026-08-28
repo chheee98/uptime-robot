@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <body>
+    <h1>{{ monitor.name }} has recovered</h1>
+    <p>
+      Monitoring observed that this endpoint was down for approximately
+      <strong>{{ detected_downtime }}</strong> before it recovered automatically.
+    </p>
+    <p><strong>Workspace:</strong> {{ workspace.name }}</p>
+    <p><strong>URL:</strong> <a href="{{ monitor.url }}">{{ monitor.url }}</a></p>
+    <p><strong>First observed failure:</strong> {{ first_failure_at_local }}</p>
+    <p><strong>Incident opened (failure threshold reached):</strong> {{ opened_at_local }}</p>
+    <p><strong>Recovery confirmed:</strong> {{ recovered_at_local }}</p>
+    <p><strong>Initial failure:</strong> {{ incident.failure_summary }}</p>
+    <p><a href="{{ incident_url }}">View incident</a></p>
+  </body>
+</html>

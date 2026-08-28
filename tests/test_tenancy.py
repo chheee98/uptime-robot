@@ -1,12 +1,13 @@
 import pytest
 from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.forms import inlineformset_factory
 from django.test import RequestFactory
 from django.urls import reverse
 
 from tenancy.admin import WorkspaceAdmin, WorkspaceMembershipInlineFormSet
+from tenancy.forms import WorkspaceCreateForm
 from tenancy.models import EmailNotificationChannel, Workspace, WorkspaceMembership
 from tenancy.rbac import Capability, role_allows
 from tenancy.services import (
@@ -60,6 +61,46 @@ def test_workspace_creation_atomically_assigns_creator_as_owner(users):
     assert membership.user == users["owner"]
     assert membership.role == WorkspaceMembership.Role.OWNER
     assert workspace.default_cron_expression == "*/5 * * * *"
+    assert workspace.incident_auto_close_minutes == 1440
+
+
+@pytest.mark.django_db
+def test_workspace_slug_is_optional_generated_unique_and_then_immutable(users):
+    form = WorkspaceCreateForm(
+        data={
+            "name": "Customer Operations",
+            "slug": "",
+            "timezone": "UTC",
+            "default_cron_expression": "*/5 * * * *",
+            "default_request_timeout_seconds": 10,
+            "default_failure_threshold": 3,
+            "incident_auto_close_minutes": 1440,
+        }
+    )
+    assert form.is_valid(), form.errors
+
+    first = create_workspace(creator=users["owner"], **form.cleaned_data)
+    second = create_workspace(
+        creator=users["second-owner"],
+        name="Customer Operations",
+    )
+
+    assert first.slug == "customer-operations"
+    assert second.slug == "customer-operations-2"
+
+    first.slug = "renamed-workspace"
+    with pytest.raises(ValidationError, match="cannot be changed"):
+        first.save()
+
+
+@pytest.mark.django_db
+def test_workspace_admin_allows_slug_only_during_creation(users, workspace):
+    workspace_admin = WorkspaceAdmin(Workspace, admin.site)
+    request = RequestFactory().get("/admin/tenancy/workspace/")
+    request.user = users["owner"]
+
+    assert "slug" not in workspace_admin.get_readonly_fields(request, None)
+    assert "slug" in workspace_admin.get_readonly_fields(request, workspace)
 
 
 @pytest.mark.django_db
@@ -158,6 +199,7 @@ def test_owner_can_update_settings_and_create_channel(client, users, workspace):
             "default_cron_expression": "*/10 * * * *",
             "default_request_timeout_seconds": 8,
             "default_failure_threshold": 4,
+            "incident_auto_close_minutes": 90,
         },
     )
     channel_response = client.post(
@@ -174,6 +216,7 @@ def test_owner_can_update_settings_and_create_channel(client, users, workspace):
     assert channel_response.status_code == 302
     assert workspace.name == "Updated workspace"
     assert workspace.default_failure_threshold == 4
+    assert workspace.incident_auto_close_minutes == 90
     assert workspace.email_channels.get().recipient == "ops@example.test"
 
 

@@ -341,3 +341,71 @@ def test_recovery_event_before_ack_is_retained_by_workflow(dj_absurd):
     assert dj_absurd.drain(queue="incidents")[-1].state == "completed"
     incident.refresh_from_db()
     assert incident.state == Incident.State.CLOSED
+
+
+def test_recovered_incident_auto_closes_after_workspace_deadline(dj_absurd):
+    _, workspace, monitor = build_domain()
+    workspace.incident_auto_close_minutes = 5
+    workspace.save(update_fields=("incident_auto_close_minutes",))
+
+    with dj_absurd.freeze_time() as frozen_time:
+        incident = create_open_incident(monitor)
+        result = enqueue_incident_workflow(incident.pk)
+        incident.workflow_task_id = result.id
+        incident.save(update_fields=("workflow_task_id",))
+        assert dj_absurd.drain(queue="incidents")[-1].state == "sleeping"
+
+        recovery_check = create_check(monitor, success=True, offset_seconds=1)
+        recover_active_incident(monitor=monitor, check=recovery_check)
+        recovery_runs = dj_absurd.drain(queue="incidents")
+        assert any(run.state == "sleeping" for run in recovery_runs)
+
+        incident.refresh_from_db()
+        assert incident.state == Incident.State.RECOVERED_AWAITING_ACKNOWLEDGMENT
+        assert incident.auto_close_due_at == recovery_check.checked_at + timedelta(
+            minutes=5
+        )
+        assert incident.auto_close_task_id
+
+        frozen_time.shift(timedelta(minutes=5, seconds=1))
+        completed_runs = dj_absurd.drain(queue="incidents")
+
+    assert any(
+        run.task_name == "incidents.tasks.auto_close_recovered_incident"
+        and run.state == "completed"
+        for run in completed_runs
+    )
+    incident.refresh_from_db()
+    assert incident.state == Incident.State.CLOSED
+    assert incident.auto_closed_at is not None
+    assert incident.closed_at == incident.auto_closed_at
+    assert incident.acknowledged_at is None
+    assert incident.acknowledged_by_id is None
+    assert dj_absurd.get_result(result.id).state == "completed"
+
+
+def test_manual_acknowledgment_before_deadline_prevents_automatic_close(dj_absurd):
+    users, workspace, monitor = build_domain()
+    workspace.incident_auto_close_minutes = 5
+    workspace.save(update_fields=("incident_auto_close_minutes",))
+
+    with dj_absurd.freeze_time() as frozen_time:
+        incident = create_open_incident(monitor)
+        enqueue_incident_workflow(incident.pk)
+        dj_absurd.drain(queue="incidents")
+        recovery_check = create_check(monitor, success=True, offset_seconds=1)
+        recover_active_incident(monitor=monitor, check=recovery_check)
+        acknowledge_incident(
+            actor=users["owner"],
+            workspace=workspace,
+            incident=incident,
+        )
+        dj_absurd.drain(queue="incidents")
+
+        frozen_time.shift(timedelta(minutes=5, seconds=1))
+        dj_absurd.drain(queue="incidents")
+
+    incident.refresh_from_db()
+    assert incident.state == Incident.State.CLOSED
+    assert incident.acknowledged_by == users["owner"]
+    assert incident.auto_closed_at is None

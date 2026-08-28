@@ -2,10 +2,12 @@
 
 ## Objective
 
-Build a server-rendered, multi-tenant uptime monitoring and incident-management
-application using Django 6, PostgreSQL, psycopg 3, and django-absurd. Users may own or
-join multiple workspaces. Monitoring, incidents, memberships, and notification data
-must remain isolated at the workspace boundary.
+Build a multi-tenant uptime monitoring and incident-management backend using Django 6,
+PostgreSQL, psycopg 3, and django-absurd. Users may own or join multiple workspaces.
+Monitoring, incidents, memberships, and notification data must remain isolated at the
+workspace boundary. The server-rendered interface and Django admin support internal
+testing and operations; a versioned JSON API is the supported frontend integration
+boundary.
 
 The application sends email notifications only. It does not use WebSockets, Django
 Channels, Celery, Redis, or another queue.
@@ -15,10 +17,10 @@ Channels, Celery, Redis, or another queue.
 ```text
 uptime-robot/
 ├── config/                 Django settings, root URLs, ASGI and WSGI
-├── accounts/               Custom user model and authentication
-├── tenancy/                Workspaces, memberships, channels, and RBAC
-├── monitoring/             Monitors, check history, scheduling, and check tasks
-├── incidents/              Incidents, workflows, and email deliveries
+├── accounts/               Custom user model, authentication, and accounts/api
+├── tenancy/                Workspaces, RBAC, channels, and tenancy/api
+├── monitoring/             Monitoring domain, tasks, and monitoring/api
+├── incidents/              Incident workflows, email, and incidents/api
 ├── templates/              Server-rendered pages and email templates
 ├── static/                 Application styles
 ├── tests/                  Cross-application and workflow tests
@@ -46,14 +48,16 @@ Tenant URLs carry an explicit workspace slug:
 /w/<workspace-slug>/
 /w/<workspace-slug>/monitors/
 /w/<workspace-slug>/incidents/<incident-id>/
+/api/v1/workspaces/<workspace-slug>/monitors/
+/api/v1/workspaces/<workspace-slug>/incidents/<incident-id>/
 ```
 
 Every tenant-aware view resolves the workspace through a membership-scoped queryset.
 Every object lookup is then scoped to that workspace. Access to an object in another
 workspace returns HTTP 404 and does not disclose whether the object exists.
 
-Authorization is enforced in views and service functions, not only by hiding links or
-buttons. Tenant-owned admin models use membership-filtered querysets for staff users;
+Authorization is enforced in HTML/API views and service functions, not only by hiding
+controls. Tenant-owned admin models use membership-filtered querysets for staff users;
 superusers retain global operational access.
 
 ## Roles
@@ -80,9 +84,11 @@ The application prevents removal or demotion of the final Owner in a workspace.
 
 `Workspace`
 
-- Name and unique slug.
+- Name and unique slug. The slug is optional on creation, generated from the name when
+  omitted, and immutable after persistence so tenant URLs remain stable.
 - IANA timezone name.
 - Default cron expression, request timeout, and consecutive-failure threshold.
+- Recovered-incident automatic-close timeout, defaulting to 1440 minutes (24 hours).
 - Creation and modification timestamps.
 
 `WorkspaceMembership`
@@ -124,6 +130,8 @@ Unexpected database or programming errors do raise and use Absurd retries.
 - Opened, acknowledged, recovered, and closed timestamps.
 - Acknowledging user and triggering failure summary.
 - Absurd workflow task result identifier for operational traceability.
+- Automatic-close deadline, actual automatic-close timestamp, and delayed task result
+  identifier.
 
 Acknowledgment and recovery are independent facts. Derived presentation states include
 open, acknowledged, recovered-awaiting-acknowledgment, and closed.
@@ -192,14 +200,30 @@ Monitoring continues independently while the workflow is suspended.
 
 Recovery may happen before acknowledgment. Its event is incident-specific and durable,
 so after an authorized user acknowledges the incident, the workflow consumes the
-existing recovery event and closes immediately. Until acknowledgment, the dashboard
-shows the incident as recovered and awaiting acknowledgment. A later outage can open a
-new incident because the earlier incident has already recorded recovery.
+existing recovery event and closes immediately. Until acknowledgment or the automatic
+deadline, the dashboard shows the incident as recovered and awaiting acknowledgment. A
+later outage can open a new incident because the earlier incident has already recorded
+recovery.
+
+Recording recovery also creates and enqueues the recovery-email outbox rows in the
+same transaction. Recovery notification therefore does not wait for acknowledgment.
+The workflow's later recovery-delivery checkpoint idempotently reuses those rows after
+acknowledgment and closes the incident without sending a duplicate.
+
+Recovery also snapshots the workspace's automatic-close timeout into an incident
+deadline and enqueues an idempotent delayed Absurd task. If no authorized user
+acknowledges before that deadline, the task closes the incident without inventing an
+acknowledging user and emits an internal durable resolution event so the existing v1
+workflow can finish. Manual acknowledgment and automatic closure serialize on the
+incident row; whichever happens first makes the other path a no-op. A one-minute beat
+reconciler handles pre-existing overdue incidents and provides recovery if a dedicated
+delayed task was missed.
 
 Workflow step names and ordering are immutable after release. A behavior change creates
 `incident_workflow_v2` rather than editing `v1`, preserving replay for running tasks.
-Phase 5 installs these stable steps and checkpoints the enabled channel IDs. Phase 6
-adds the idempotent outbox and SMTP work behind the two existing enqueue steps.
+Phase 5 installs these stable steps. Phase 6 makes the preparation checkpoints create
+the idempotent delivery outbox and makes the enqueue checkpoints reconfirm the
+delivery tasks using stable keys.
 
 ## Email delivery
 
@@ -207,6 +231,16 @@ Workflow checkpoints create `NotificationDelivery` outbox rows and enqueue one e
 task for each row. Enqueue happens in the same database transaction as outbox creation.
 The email task uses exponential retry for SMTP failures and returns without sending if
 the delivery is already marked sent.
+
+The outbox snapshots the channel name, recipient, and channel ID so delivery history
+remains understandable if the channel is later edited or deleted. Opening and recovery
+messages include plain-text and HTML bodies, workspace-local timestamps, and a link
+constructed from `APP_BASE_URL`.
+
+Recovery messages remain understandable even if their opening message was delayed or
+failed. They include the first failed check in the current consecutive-failure run,
+the threshold-crossing incident time, recovery time, approximate detected downtime,
+and the incident's initial failure summary.
 
 Every message has a stable `Message-ID`. SMTP cannot guarantee literal exactly-once
 delivery if a process crashes after the server accepts a message but before the local
@@ -223,9 +257,31 @@ stable message IDs provide effectively-once delivery under normal replay.
 - Private, loopback, link-local, and metadata-network targets are rejected by default
   to reduce server-side request forgery risk.
 
-## Dashboard
+## Frontend API boundary
 
-The initial interface is intentionally small and server rendered:
+The supported integration surface is a versioned Django REST Framework JSON API under
+`/api/v1/`. Each domain application owns an `api/` package containing its DRF router,
+URLs, serializers, ViewSets or APIViews, and API-specific permissions. Project routing
+only composes those app routes.
+
+DRF views reuse the existing transactional services and RBAC capability checks; they
+do not duplicate domain behavior. Serializers own transport validation and explicit
+public response fields, while ViewSets model resources and APIViews or custom actions
+model commands. Tenant resources are nested beneath the workspace slug, and
+cross-workspace identifiers return 404. Responses expose derived roles/capabilities,
+effective monitor configuration, health, incident state, and safe delivery status
+while hiding internal task payloads and secrets.
+
+The first API authentication contract uses Django sessions and CSRF. A future frontend
+may use React, Next.js, or another client, and a later token/OAuth adapter may be added
+without changing the domain services or resource URLs. Collection endpoints are
+paginated, timestamps use timezone-aware ISO 8601 values, errors are consistent, and
+the public contract is represented by generated OpenAPI documentation.
+
+## Reference interface
+
+The existing interface is intentionally small and server rendered. It is retained for
+development and operational testing, not treated as the production customer frontend:
 
 - Authentication and workspace switcher.
 - Workspace summary with up/down counts and active incidents.
@@ -258,7 +314,8 @@ Services:
 - `db`: PostgreSQL with a readiness health check.
 - `migrate`: applies Django migrations and provisions Absurd queues.
 - `web`: Gunicorn serving the Django application.
-- `beat`: one `absurd_beat` scheduler.
+- `beat`: one `absurd_beat` scheduler for monitor dispatch and incident auto-close
+  reconciliation.
 - `worker-monitoring`: consumes dispatcher and monitor-check tasks.
 - `worker-incidents`: consumes workflow and email-delivery tasks.
 - `mailpit`: local SMTP capture and message inspection.

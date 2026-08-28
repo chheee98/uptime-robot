@@ -51,6 +51,7 @@ def incident_detail(
             "workspace": request.workspace,
             "membership": request.workspace_membership,
             "incident": incident,
+            "deliveries": incident.deliveries.select_related("channel"),
         },
     )
 
@@ -67,13 +68,15 @@ def incident_acknowledge(
         request.workspace,
         pk=incident_id,
     )
-    _, changed = acknowledge_incident(
+    incident, changed = acknowledge_incident(
         actor=request.user,
         workspace=request.workspace,
         incident=incident,
     )
     if changed:
         messages.success(request, "Incident acknowledged.")
+    elif incident.closed_at:
+        messages.info(request, "Incident is already closed.")
     else:
         messages.info(request, "Incident was already acknowledged.")
     return redirect(
