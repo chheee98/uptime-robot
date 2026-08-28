@@ -3,10 +3,10 @@
 A multi-tenant uptime monitoring and incident-management application built with
 Django 6, PostgreSQL, psycopg 3, and django-absurd.
 
-Phases 1 through 4 provide the runnable task-processing foundation plus accounts,
+Phases 1 through 5 provide the runnable task-processing foundation plus accounts,
 workspaces, role-based access, monitoring defaults, email-channel management, and the
-monitoring dashboard, scheduling, and HTTP check execution. Incident behavior is added
-in subsequent phases.
+monitoring dashboard, scheduling, HTTP check execution, and durable incident lifecycle.
+The email outbox and SMTP delivery behavior are added in Phase 6.
 
 ## Requirements
 
@@ -85,6 +85,11 @@ python manage.py absurd_worker --queue monitoring --concurrency 4
 python manage.py absurd_worker --queue incidents --concurrency 2
 ```
 
+`MONITOR_ALLOW_LOOPBACK_TARGETS=true` allows `localhost`, `*.localhost`, `127.0.0.1`,
+and `::1` monitor URLs for development. Keep it disabled in production. A monitoring
+worker running in Docker interprets `localhost` as its own container; use
+`host.docker.internal` when the monitored development server runs on the host machine.
+
 ## Planning documents
 
 - [Architecture](docs/plans/architecture.md) describes tenancy, RBAC, data ownership,
@@ -122,3 +127,9 @@ already-running workflow in place.
   slot is idempotent.
 - Monitoring workers execute bounded HTTP requests, persist outcomes, and atomically
   update health, completed-check counts, and consecutive failures.
+- Threshold failures create one active incident and enqueue an idempotent, checkpointed
+  Absurd workflow on the incident queue.
+- Owners and Members can acknowledge incidents; Viewers can only read them. Monitoring
+  continues while the workflow waits durably for acknowledgment and recovery events.
+- Recovery-before-acknowledgment is retained, and a new outage may open after recovery
+  even while the previous incident still awaits acknowledgment.

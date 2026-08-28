@@ -7,11 +7,12 @@ class UptimeAdminSite(AdminSite):
     index_title = "Site administration"
 
     app_order = {
-        "monitoring": 10,
-        "tenancy": 20,
-        "accounts": 30,
-        "auth": 40,
-        "django_absurd": 50,
+        "incidents": 10,
+        "monitoring": 20,
+        "tenancy": 30,
+        "accounts": 40,
+        "auth": 50,
+        "django_absurd": 60,
     }
     model_order = {
         "django_absurd": {

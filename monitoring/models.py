@@ -1,6 +1,7 @@
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -18,12 +19,16 @@ def validate_monitor_url(value: str) -> None:
 
     hostname = parsed.hostname.rstrip(".").lower()
     if hostname == "localhost" or hostname.endswith(".localhost"):
+        if settings.MONITOR_ALLOW_LOOPBACK_TARGETS:
+            return
         raise ValidationError("Local network targets are not allowed.")
     if hostname in {"metadata.google.internal", "metadata.google.internal."}:
         raise ValidationError("Cloud metadata targets are not allowed.")
     try:
         address = ip_address(hostname)
     except ValueError:
+        return
+    if address.is_loopback and settings.MONITOR_ALLOW_LOOPBACK_TARGETS:
         return
     if not address.is_global:
         raise ValidationError("Private or local network targets are not allowed.")

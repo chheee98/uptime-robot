@@ -61,6 +61,14 @@ def dashboard(request: HttpRequest, workspace_slug: str) -> HttpResponse:
         down=Count("id", filter=Q(health="down")),
         active=Count("id", filter=Q(ready=True, status="active")),
     )
+    incident_summary = workspace.incidents.aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(recovered_at__isnull=True)),
+        awaiting_acknowledgment=Count(
+            "id",
+            filter=Q(acknowledged_at__isnull=True, closed_at__isnull=True),
+        ),
+    )
     return render(
         request,
         "tenancy/dashboard.html",
@@ -68,7 +76,9 @@ def dashboard(request: HttpRequest, workspace_slug: str) -> HttpResponse:
             "workspace": workspace,
             "membership": request.workspace_membership,
             "monitor_summary": summary,
+            "incident_summary": incident_summary,
             "recent_monitors": workspace.monitors.order_by("-updated_at")[:5],
+            "recent_incidents": workspace.incidents.select_related("monitor")[:5],
         },
     )
 

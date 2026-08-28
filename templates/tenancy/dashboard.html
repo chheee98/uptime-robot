@@ -5,7 +5,10 @@
   <p>Your role: <strong>{{ membership.get_role_display }}</strong></p>
   <p>Timezone: {{ workspace.timezone }}</p>
   <p>Default schedule: <code>{{ workspace.default_cron_expression }}</code></p>
-  <p><a href="{% url 'monitoring:list' workspace.slug %}">View monitors</a></p>
+  <p>
+    <a href="{% url 'monitoring:list' workspace.slug %}">View monitors</a> ·
+    <a href="{% url 'incidents:list' workspace.slug %}">View incidents</a>
+  </p>
   {% if membership.role == "owner" %}
     <p>
       <a href="{% url 'tenancy:settings' workspace.slug %}">Settings</a> ·
@@ -36,6 +39,18 @@
     <div class="card"><strong>{{ monitor_summary.down }}</strong>Down</div>
     <div class="card"><strong>{{ monitor_summary.active }}</strong>Active schedules</div>
   </div>
+  <h2>Incident summary</h2>
+  <div class="cards">
+    <div class="card"><strong>{{ incident_summary.active }}</strong>Active outages</div>
+    <div class="card"><strong>{{ incident_summary.awaiting_acknowledgment }}</strong>Awaiting acknowledgment</div>
+    <div class="card"><strong>{{ incident_summary.total }}</strong>Total incidents</div>
+  </div>
+  <h2>Recent incidents</h2>
+  <ul>
+    {% for incident in recent_incidents %}
+      <li><a href="{% url 'incidents:detail' workspace.slug incident.pk %}">{{ incident.monitor.name }}</a> — {{ incident.get_state_display }}</li>
+    {% empty %}<li>No incidents.</li>{% endfor %}
+  </ul>
   <h2>Recently updated</h2>
   <ul>
     {% for monitor in recent_monitors %}

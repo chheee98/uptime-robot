@@ -20,6 +20,7 @@ def test_admin_orders_product_apps_before_framework_and_queue_data(client):
     assert response.status_code == 200
     assert isinstance(admin.site, UptimeAdminSite)
     assert [app["app_label"] for app in response.context["app_list"]] == [
+        "incidents",
         "tenancy",
         "accounts",
         "auth",

@@ -176,16 +176,16 @@ enqueue idempotency keys prevent duplicated durable effects.
 Each incident enqueues `incident_workflow_v1` on the incident queue with idempotency key
 `incident-workflow:<incident-id>`.
 
-The stable workflow order is:
+The stable `incident_workflow_v1` order is:
 
 ```text
-checkpoint: prepare opening notification deliveries
-checkpoint: enqueue opening email tasks
-await event: incident.ack:<incident-id>
-checkpoint: verify and record acknowledgment
-await event: incident.recovered:<incident-id>
-checkpoint: close incident and prepare recovery notification deliveries
-checkpoint: enqueue recovery email tasks
+checkpoint: prepare-opening-notification-deliveries
+checkpoint: enqueue-opening-email-tasks
+await event/checkpoint: wait-for-acknowledgment (incident.ack:<incident-id>)
+checkpoint: verify-acknowledgment
+await event/checkpoint: wait-for-recovery (incident.recovered:<incident-id>)
+checkpoint: close-incident-and-prepare-recovery-notification-deliveries
+checkpoint: enqueue-recovery-email-tasks
 ```
 
 Monitoring continues independently while the workflow is suspended.
@@ -198,6 +198,8 @@ new incident because the earlier incident has already recorded recovery.
 
 Workflow step names and ordering are immutable after release. A behavior change creates
 `incident_workflow_v2` rather than editing `v1`, preserving replay for running tasks.
+Phase 5 installs these stable steps and checkpoints the enabled channel IDs. Phase 6
+adds the idempotent outbox and SMTP work behind the two existing enqueue steps.
 
 ## Email delivery
 

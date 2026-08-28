@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Incident #{{ incident.pk }} · {{ workspace.name }}{% endblock %}
+{% block content %}
+  <h1>Incident #{{ incident.pk }}</h1>
+  <p><a href="{% url 'incidents:list' workspace.slug %}">All incidents</a></p>
+  <dl>
+    <dt>Monitor</dt>
+    <dd><a href="{% url 'monitoring:detail' workspace.slug incident.monitor.pk %}">{{ incident.monitor.name }}</a></dd>
+    <dt>URL</dt><dd><code>{{ incident.monitor.url }}</code></dd>
+    <dt>State</dt><dd><strong>{{ incident.get_state_display }}</strong></dd>
+    <dt>Failure</dt><dd>{{ incident.failure_summary }}</dd>
+    <dt>Opened</dt><dd>{{ incident.opened_at }}</dd>
+    <dt>Acknowledged</dt>
+    <dd>
+      {% if incident.acknowledged_at %}
+        {{ incident.acknowledged_at }} by {{ incident.acknowledged_by }}
+      {% else %}Not yet{% endif %}
+    </dd>
+    <dt>Recovered</dt><dd>{{ incident.recovered_at|default:"Not yet" }}</dd>
+    <dt>Closed</dt><dd>{{ incident.closed_at|default:"Not yet" }}</dd>
+    <dt>Workflow task</dt><dd><code>{{ incident.workflow_task_id }}</code></dd>
+  </dl>
+  {% if not incident.acknowledged_at and membership.role != "viewer" %}
+    <form method="post" action="{% url 'incidents:acknowledge' workspace.slug incident.pk %}">
+      {% csrf_token %}
+      <button type="submit">Acknowledge incident</button>
+    </form>
+  {% endif %}
+{% endblock %}

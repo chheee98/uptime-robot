@@ -130,7 +130,8 @@ def test_monitor_uses_workspace_defaults_and_allows_overrides(
         "http://metadata.google.internal/computeMetadata/v1/",
     ],
 )
-def test_monitor_rejects_unsafe_urls(monitor_workspace, url):
+def test_monitor_rejects_unsafe_urls(settings, monitor_workspace, url):
+    settings.MONITOR_ALLOW_LOOPBACK_TARGETS = False
     monitor = Monitor(
         workspace=monitor_workspace,
         name="Unsafe",
@@ -140,6 +141,22 @@ def test_monitor_rejects_unsafe_urls(monitor_workspace, url):
 
     with pytest.raises(ValidationError):
         monitor.full_clean()
+
+
+@pytest.mark.django_db
+def test_monitor_allows_loopback_url_when_development_setting_is_enabled(
+    settings,
+    monitor_workspace,
+):
+    settings.MONITOR_ALLOW_LOOPBACK_TARGETS = True
+    monitor = Monitor(
+        workspace=monitor_workspace,
+        name="Local development service",
+        url="http://localhost:60800/admin/",
+        schedule_mode=Monitor.ScheduleMode.MANUAL,
+    )
+
+    monitor.full_clean()
 
 
 @pytest.mark.django_db

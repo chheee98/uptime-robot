@@ -9,5 +9,6 @@ urlpatterns = [
     path("accounts/", include("django.contrib.auth.urls")),
     path("", include("tenancy.urls")),
     path("", include("monitoring.urls")),
+    path("", include("incidents.urls")),
     path("admin/", admin.site.urls),
 ]

@@ -106,6 +106,10 @@ Acceptance tests:
 
 ## Phase 5: Incident lifecycle
 
+Status: implemented. Phase 5 checkpoints the selected notification channels and the
+notification-enqueue seams; Phase 6 supplies the email outbox and SMTP tasks behind
+those stable workflow steps.
+
 - Implement Incident and its conditional active-outage constraint.
 - Open one incident when the effective threshold is reached.
 - Enqueue `incident_workflow_v1` with an incident-specific idempotency key.
@@ -118,7 +122,8 @@ Acceptance tests:
 
 - Failures below threshold do not create an incident.
 - Repeated or concurrent threshold failures create exactly one active incident.
-- The workflow sends opening notification work once and waits for acknowledgment.
+- The workflow checkpoints opening channel selection and notification work once, then
+  waits for acknowledgment.
 - Viewer and cross-workspace acknowledgment attempts are rejected without an event.
 - Owner and Member acknowledgment wake the correct workflow only.
 - Monitoring continues while the workflow waits.

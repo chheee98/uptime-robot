@@ -15,6 +15,10 @@ def env_list(name: str, default: str = "") -> list[str]:
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-secret-key")
 DEBUG = env_bool("DJANGO_DEBUG", default=False)
+MONITOR_ALLOW_LOOPBACK_TARGETS = env_bool(
+    "MONITOR_ALLOW_LOOPBACK_TARGETS",
+    default=DEBUG,
+)
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver"
 )

@@ -276,6 +276,19 @@ def run_monitor_check(
 
         locked_monitor.save(update_fields=update_fields)
 
+        from incidents.services import (
+            open_incident_if_threshold_reached,
+            recover_active_incident,
+        )
+
+        if outcome.success:
+            recover_active_incident(monitor=locked_monitor, check=check)
+        else:
+            open_incident_if_threshold_reached(
+                monitor=locked_monitor,
+                check=check,
+            )
+
     logger.info(
         "Completed monitor check",
         extra={
