@@ -8,15 +8,12 @@ from monitoring.api.serializers import (
     MonitorCheckSerializer,
     MonitoringActionResultSerializer,
     MonitorReadSerializer,
-    MonitorWriteSerializer,
 )
 from monitoring.models import Monitor
 from monitoring.services import (
     activate_ready_monitors,
-    create_monitor,
     enqueue_ready_monitor_checks,
     pause_workspace_monitors,
-    update_monitor,
 )
 from tenancy.api.permissions import WorkspaceAccessMixin
 from tenancy.rbac import Capability
@@ -26,18 +23,11 @@ class MonitorViewSet(
     WorkspaceAccessMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
-    mixins.CreateModelMixin,
-    mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
     permission_classes = [IsAuthenticated]
     default_capability = Capability.VIEW
-    capability_by_action = {
-        "create": Capability.MANAGE_MONITORS,
-        "update": Capability.MANAGE_MONITORS,
-        "partial_update": Capability.MANAGE_MONITORS,
-    }
-    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         if not hasattr(self, "workspace"):
@@ -67,46 +57,9 @@ class MonitorViewSet(
         return queryset
 
     def get_serializer_class(self):
-        if self.action in {"create", "update", "partial_update"}:
-            return MonitorWriteSerializer
         if self.action == "checks":
             return MonitorCheckSerializer
         return MonitorReadSerializer
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        monitor = create_monitor(
-            actor=request.user,
-            workspace=self.workspace,
-            **serializer.validated_data,
-        )
-        return Response(
-            MonitorReadSerializer(monitor).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    def _update(self, request, partial):
-        monitor = self.get_object()
-        serializer = self.get_serializer(
-            monitor,
-            data=request.data,
-            partial=partial,
-        )
-        serializer.is_valid(raise_exception=True)
-        monitor = update_monitor(
-            actor=request.user,
-            workspace=self.workspace,
-            monitor=monitor,
-            **serializer.validated_data,
-        )
-        return Response(MonitorReadSerializer(monitor).data)
-
-    def update(self, request, *args, **kwargs):
-        return self._update(request, partial=False)
-
-    def partial_update(self, request, *args, **kwargs):
-        return self._update(request, partial=True)
 
     @action(detail=True, methods=["get"])
     def checks(self, request, *args, **kwargs):

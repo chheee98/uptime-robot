@@ -100,6 +100,21 @@ def update_monitor(
 
 
 @transaction.atomic
+def remove_monitor(
+    *,
+    actor: Any,
+    workspace: Workspace,
+    monitor: Monitor,
+) -> None:
+    require_workspace_permission(actor, workspace, Capability.MANAGE_MONITORS)
+    locked_monitor = Monitor.objects.select_for_update().get(
+        pk=monitor.pk,
+        workspace=workspace,
+    )
+    locked_monitor.delete()
+
+
+@transaction.atomic
 def activate_ready_monitors(*, actor: Any, workspace: Workspace) -> int:
     """Activate every ready cron monitor that can enter the active state."""
     require_workspace_permission(actor, workspace, Capability.MANAGE_MONITORS)

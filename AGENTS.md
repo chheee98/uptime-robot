@@ -20,6 +20,10 @@ documents synchronized with product decisions.
   SQLite, Celery, Redis, WebSockets, or Django Channels.
 - Phase 7's public API uses Django REST Framework with per-app `api/` packages. Keep
   serializers and views as HTTP adapters over existing RBAC and domain services.
+- Treat workspace configuration as one Owner-only writable API aggregate: workspace
+  defaults, monitors, memberships, and email channels are created or fully updated in
+  one atomic request. Keep focused resource endpoints read-only; keep operations as
+  explicit actions.
 - `WorkspaceMembership` is the tenant boundary. Scope all tenant-owned queries through
   the current workspace and return 404 for cross-workspace object IDs.
 - Enforce RBAC in views and services: Owner has full access, Member may operate

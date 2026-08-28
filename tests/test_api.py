@@ -68,6 +68,56 @@ def authenticated_client(user):
     return client
 
 
+def configuration_payload(configuration):
+    workspace_fields = (
+        "name",
+        "timezone",
+        "default_cron_expression",
+        "default_request_timeout_seconds",
+        "default_failure_threshold",
+        "incident_auto_close_minutes",
+    )
+    monitor_fields = (
+        "id",
+        "ready",
+        "name",
+        "url",
+        "schedule_mode",
+        "cron_expression",
+        "starts_at",
+        "ends_at",
+        "max_checks",
+        "timeout_seconds",
+        "failure_threshold",
+        "expected_status_min",
+        "expected_status_max",
+    )
+    return {
+        **{field: configuration[field] for field in workspace_fields},
+        "monitors": [
+            {field: monitor[field] for field in monitor_fields}
+            for monitor in configuration["monitors"]
+        ],
+        "members": [
+            {
+                "id": membership["id"],
+                "username": membership["username"],
+                "role": membership["role"],
+            }
+            for membership in configuration["members"]
+        ],
+        "email_channels": [
+            {
+                "id": channel["id"],
+                "name": channel["name"],
+                "recipient": channel["recipient"],
+                "enabled": channel["enabled"],
+            }
+            for channel in configuration["email_channels"]
+        ],
+    }
+
+
 @pytest.mark.django_db
 def test_workspace_api_requires_authentication():
     response = APIClient().get("/api/v1/workspaces/")
@@ -105,6 +155,38 @@ def test_session_api_requires_csrf_for_login_and_returns_current_user(api_users)
 
 
 @pytest.mark.django_db
+def test_user_autocomplete_is_authenticated_limited_and_safe(api_users):
+    url = "/api/v1/users/autocomplete/"
+    unauthenticated = APIClient().get(url, {"q": "api-view"})
+    client = authenticated_client(api_users["owner"])
+    too_short = client.get(url, {"q": "a"})
+    response = client.get(url, {"q": "api-view"})
+
+    assert unauthenticated.status_code == 403
+    assert too_short.status_code == 400
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    result = response.json()["results"][0]
+    assert result["username"] == api_users["viewer"].username
+    assert set(result) == {"id", "username", "display_name"}
+
+
+@pytest.mark.django_db
+def test_timezone_autocomplete_returns_iana_names(api_users):
+    client = authenticated_client(api_users["owner"])
+
+    response = client.get(
+        "/api/v1/workspace-options/timezones/",
+        {"q": "phnom"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"value": "Asia/Phnom_Penh", "label": "Asia/Phnom_Penh"}
+    ]
+
+
+@pytest.mark.django_db
 def test_workspace_api_lists_only_memberships_and_exposes_role_capabilities(
     api_users,
     api_workspace,
@@ -125,28 +207,108 @@ def test_workspace_api_lists_only_memberships_and_exposes_role_capabilities(
     assert workspace["role"] == WorkspaceMembership.Role.MEMBER
     assert "manage_monitors" in workspace["capabilities"]
     assert "manage_workspace" not in workspace["capabilities"]
+    assert workspace["summary"]["member_count"] == 3
+    assert workspace["summary"]["monitors"]["total"] == 0
 
 
 @pytest.mark.django_db
-def test_workspace_api_generates_slug_and_owner_can_update_settings(api_users):
+def test_workspace_api_creates_reads_and_updates_nested_configuration(api_users):
     client = authenticated_client(api_users["outsider"])
     created = client.post(
         "/api/v1/workspaces/",
-        {"name": "Frontend Platform", "slug": ""},
+        {
+            "name": "Frontend Platform",
+            "slug": "",
+            "monitors": [
+                {
+                    "ready": True,
+                    "name": "Frontend",
+                    "url": "https://example.com/",
+                    "schedule_mode": Monitor.ScheduleMode.CRON,
+                    "cron_expression": "",
+                    "starts_at": None,
+                    "ends_at": None,
+                    "max_checks": None,
+                    "timeout_seconds": None,
+                    "failure_threshold": None,
+                    "expected_status_min": 200,
+                    "expected_status_max": 399,
+                }
+            ],
+            "members": [
+                {
+                    "username": api_users["viewer"].username,
+                    "role": WorkspaceMembership.Role.VIEWER,
+                }
+            ],
+            "email_channels": [
+                {
+                    "name": "Operations",
+                    "recipient": "operations@example.test",
+                    "enabled": True,
+                }
+            ],
+        },
         format="json",
     )
 
     assert created.status_code == 201
     assert created.json()["slug"] == "frontend-platform"
     assert created.json()["role"] == WorkspaceMembership.Role.OWNER
+    assert len(created.json()["monitors"]) == 1
+    assert len(created.json()["members"]) == 2
+    assert len(created.json()["email_channels"]) == 1
+    assert created.json()["monitors"][0]["effective_failure_threshold"] == 3
 
-    updated = client.patch(
+    payload = configuration_payload(created.json())
+    payload["default_failure_threshold"] = 5
+    payload["monitors"][0]["name"] = "Primary frontend"
+    payload["email_channels"][0]["enabled"] = False
+    payload["members"].append(
+        {
+            "username": api_users["member"].username,
+            "role": WorkspaceMembership.Role.MEMBER,
+        }
+    )
+    payload["monitors"].append(
+        {
+            "ready": False,
+            "name": "Status page",
+            "url": "https://status.example.com/",
+            "schedule_mode": Monitor.ScheduleMode.MANUAL,
+            "cron_expression": "",
+            "starts_at": None,
+            "ends_at": None,
+            "max_checks": None,
+            "timeout_seconds": 5,
+            "failure_threshold": 2,
+            "expected_status_min": 200,
+            "expected_status_max": 299,
+        }
+    )
+    updated = client.put(
         "/api/v1/workspaces/frontend-platform/",
-        {"default_failure_threshold": 5},
+        payload,
         format="json",
     )
+    retrieved = client.get("/api/v1/workspaces/frontend-platform/")
+    patch_rejected = client.patch(
+        "/api/v1/workspaces/frontend-platform/",
+        {"name": "Partial"},
+        format="json",
+    )
+
     assert updated.status_code == 200
     assert updated.json()["default_failure_threshold"] == 5
+    assert {item["name"] for item in updated.json()["monitors"]} == {
+        "Primary frontend",
+        "Status page",
+    }
+    assert len(updated.json()["members"]) == 3
+    assert updated.json()["email_channels"][0]["enabled"] is False
+    assert retrieved.status_code == 200
+    assert retrieved.json() == updated.json()
+    assert patch_rejected.status_code == 405
 
 
 @pytest.mark.django_db
@@ -161,15 +323,19 @@ def test_workspace_api_rejects_viewer_mutation_and_hides_other_workspaces(
     )
     client = authenticated_client(api_users["viewer"])
 
-    forbidden = client.patch(
+    forbidden = client.put(
         f"/api/v1/workspaces/{api_workspace.slug}/",
         {"name": "Not allowed"},
         format="json",
+    )
+    configuration_forbidden = client.get(
+        f"/api/v1/workspaces/{api_workspace.slug}/"
     )
     hidden = client.get(f"/api/v1/workspaces/{other.slug}/")
 
     assert forbidden.status_code == 403
     assert forbidden.json()["error"]["code"] == "permission_denied"
+    assert configuration_forbidden.status_code == 403
     assert hidden.status_code == 404
 
 
@@ -184,8 +350,8 @@ def test_workspace_summary_returns_monitor_and_incident_counts(
     response = client.get(f"/api/v1/workspaces/{api_workspace.slug}/summary/")
 
     assert response.status_code == 200
-    assert response.json()["monitors"]["total"] == 1
-    assert response.json()["incidents"]["total"] == 0
+    assert response.json()["summary"]["monitors"]["total"] == 1
+    assert response.json()["summary"]["incidents"]["total"] == 0
 
 
 @pytest.mark.django_db
@@ -193,19 +359,28 @@ def test_membership_api_preserves_final_owner_and_is_owner_only(
     api_users,
     api_workspace,
 ):
-    owner_membership = api_workspace.memberships.get(user=api_users["owner"])
     owner_client = authenticated_client(api_users["owner"])
     viewer_client = authenticated_client(api_users["viewer"])
 
     viewer_list = viewer_client.get(
         f"/api/v1/workspaces/{api_workspace.slug}/members/"
     )
-    demote_final_owner = owner_client.patch(
-        f"/api/v1/workspaces/{api_workspace.slug}/members/{owner_membership.pk}/",
-        {"role": WorkspaceMembership.Role.VIEWER},
+    configuration = owner_client.get(
+        f"/api/v1/workspaces/{api_workspace.slug}/"
+    ).json()
+    payload = configuration_payload(configuration)
+    owner_row = next(
+        item
+        for item in payload["members"]
+        if item["username"] == api_users["owner"].username
+    )
+    owner_row["delete"] = True
+    remove_final_owner = owner_client.put(
+        f"/api/v1/workspaces/{api_workspace.slug}/",
+        payload,
         format="json",
     )
-    added = owner_client.post(
+    direct_add = owner_client.post(
         f"/api/v1/workspaces/{api_workspace.slug}/members/",
         {
             "username": api_users["outsider"].username,
@@ -219,12 +394,15 @@ def test_membership_api_preserves_final_owner_and_is_owner_only(
     )
 
     assert viewer_list.status_code == 403
-    assert demote_final_owner.status_code == 400
-    assert "non_field_errors" in demote_final_owner.json()["error"]["fields"]
-    assert added.status_code == 201
-    assert added.json()["user"]["username"] == api_users["outsider"].username
+    assert remove_final_owner.status_code == 400
+    assert "members" in remove_final_owner.json()["error"]["fields"]
+    assert direct_add.status_code == 405
     assert viewers.status_code == 200
-    assert viewers.json()["count"] == 2
+    assert viewers.json()["count"] == 1
+    assert api_workspace.memberships.filter(
+        user=api_users["owner"],
+        role=WorkspaceMembership.Role.OWNER,
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -232,23 +410,21 @@ def test_email_channel_api_is_workspace_scoped_and_owner_only(
     api_users,
     api_workspace,
 ):
+    EmailNotificationChannel.objects.create(
+        workspace=api_workspace,
+        name="Ops",
+        recipient="ops@example.test",
+        enabled=False,
+    )
     owner_client = authenticated_client(api_users["owner"])
     member_client = authenticated_client(api_users["member"])
 
-    forbidden = member_client.post(
+    forbidden = member_client.get(
+        f"/api/v1/workspaces/{api_workspace.slug}/email-channels/"
+    )
+    direct_create = owner_client.post(
         f"/api/v1/workspaces/{api_workspace.slug}/email-channels/",
         {"name": "Ops", "recipient": "ops@example.test", "enabled": True},
-        format="json",
-    )
-    created = owner_client.post(
-        f"/api/v1/workspaces/{api_workspace.slug}/email-channels/",
-        {"name": "Ops", "recipient": "ops@example.test", "enabled": True},
-        format="json",
-    )
-    channel_id = created.json()["id"]
-    updated = owner_client.patch(
-        f"/api/v1/workspaces/{api_workspace.slug}/email-channels/{channel_id}/",
-        {"enabled": False},
         format="json",
     )
     disabled = owner_client.get(
@@ -257,42 +433,37 @@ def test_email_channel_api_is_workspace_scoped_and_owner_only(
     )
 
     assert forbidden.status_code == 403
-    assert created.status_code == 201
-    assert updated.status_code == 200
-    assert updated.json()["enabled"] is False
+    assert direct_create.status_code == 405
     assert disabled.status_code == 200
     assert disabled.json()["count"] == 1
 
 
 @pytest.mark.django_db
-def test_monitor_api_reuses_workspace_defaults_and_role_permissions(
+def test_monitor_api_is_read_only_and_exposes_effective_workspace_defaults(
     api_users,
     api_workspace,
+    api_monitor,
 ):
     viewer_client = authenticated_client(api_users["viewer"])
     member_client = authenticated_client(api_users["member"])
-    payload = {
-        "name": "Status page",
-        "url": "https://example.com/status",
-        "schedule_mode": Monitor.ScheduleMode.CRON,
-        "cron_expression": "",
-    }
 
-    forbidden = viewer_client.post(
-        f"/api/v1/workspaces/{api_workspace.slug}/monitors/",
-        payload,
-        format="json",
+    visible = viewer_client.get(
+        f"/api/v1/workspaces/{api_workspace.slug}/monitors/"
     )
-    created = member_client.post(
+    direct_create = member_client.post(
         f"/api/v1/workspaces/{api_workspace.slug}/monitors/",
-        payload,
+        {
+            "name": "Status page",
+            "url": "https://example.com/status",
+        },
         format="json",
     )
 
-    assert forbidden.status_code == 403
-    assert created.status_code == 201
-    assert created.json()["effective_cron_expression"] == "*/5 * * * *"
-    assert created.json()["effective_failure_threshold"] == 2
+    assert visible.status_code == 200
+    assert visible.json()["results"][0]["id"] == api_monitor.pk
+    assert visible.json()["results"][0]["effective_cron_expression"] == "*/5 * * * *"
+    assert visible.json()["results"][0]["effective_failure_threshold"] == 2
+    assert direct_create.status_code == 405
 
 
 @pytest.mark.django_db
@@ -315,6 +486,70 @@ def test_monitor_api_hides_cross_workspace_ids(api_users, api_workspace):
     )
 
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_workspace_configuration_rejects_foreign_nested_ids_atomically(
+    api_users,
+    api_workspace,
+    api_monitor,
+):
+    other = create_workspace(
+        creator=api_users["second-owner"],
+        name="Foreign configuration",
+        slug="foreign-configuration",
+    )
+    foreign_monitor = create_monitor(
+        actor=api_users["second-owner"],
+        workspace=other,
+        name="Foreign",
+        url="https://foreign.example.test/",
+    )
+    client = authenticated_client(api_users["owner"])
+    detail_url = f"/api/v1/workspaces/{api_workspace.slug}/"
+    payload = configuration_payload(client.get(detail_url).json())
+    payload["name"] = "Must roll back"
+    payload["monitors"][0]["id"] = foreign_monitor.pk
+
+    response = client.put(detail_url, payload, format="json")
+
+    api_workspace.refresh_from_db()
+    assert response.status_code == 400
+    assert "monitors" in response.json()["error"]["fields"]
+    assert api_workspace.name == "API workspace"
+    assert api_workspace.monitors.filter(pk=api_monitor.pk).exists()
+
+
+@pytest.mark.django_db
+def test_workspace_configuration_uses_explicit_nested_deletions(
+    api_users,
+    api_workspace,
+    api_monitor,
+):
+    channel = EmailNotificationChannel.objects.create(
+        workspace=api_workspace,
+        name="Delete me",
+        recipient="delete-me@example.test",
+    )
+    viewer_membership = api_workspace.memberships.get(user=api_users["viewer"])
+    client = authenticated_client(api_users["owner"])
+    detail_url = f"/api/v1/workspaces/{api_workspace.slug}/"
+    payload = configuration_payload(client.get(detail_url).json())
+    payload["monitors"] = [{"id": api_monitor.pk, "delete": True}]
+    payload["members"] = [
+        item for item in payload["members"] if item["id"] != viewer_membership.pk
+    ] + [{"id": viewer_membership.pk, "delete": True}]
+    payload["email_channels"] = [{"id": channel.pk, "delete": True}]
+
+    response = client.put(detail_url, payload, format="json")
+
+    assert response.status_code == 200
+    assert response.json()["monitors"] == []
+    assert len(response.json()["members"]) == 2
+    assert response.json()["email_channels"] == []
+    assert not Monitor.objects.filter(pk=api_monitor.pk).exists()
+    assert not WorkspaceMembership.objects.filter(pk=viewer_membership.pk).exists()
+    assert not EmailNotificationChannel.objects.filter(pk=channel.pk).exists()
 
 
 @pytest.mark.django_db
@@ -481,7 +716,13 @@ def test_openapi_schema_lists_public_phase_seven_routes():
 
     assert response.status_code == 200
     assert schema["openapi"] == "3.0.2"
+    assert "/api/v1/users/autocomplete/" in schema["paths"]
+    assert "/api/v1/workspace-options/timezones/" in schema["paths"]
     assert "/api/v1/workspaces/" in schema["paths"]
+    assert set(schema["paths"]["/api/v1/workspaces/{slug}/"]) == {"get", "put"}
+    assert set(
+        schema["paths"]["/api/v1/workspaces/{workspace_slug}/monitors/"]
+    ) == {"get"}
     assert (
         "/api/v1/workspaces/{workspace_slug}/monitors/{id}/checks/"
         in schema["paths"]

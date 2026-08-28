@@ -1,49 +1,126 @@
-from django.db import IntegrityError
+from functools import lru_cache
+from zoneinfo import available_timezones
+
 from django.db.models import Count, Prefetch, Q
-from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from monitoring.models import Monitor
 from tenancy.api.permissions import WorkspaceAccessMixin
 from tenancy.api.serializers import (
     EmailChannelReadSerializer,
-    EmailChannelWriteSerializer,
-    MembershipCreateSerializer,
     MembershipReadSerializer,
-    MembershipUpdateSerializer,
-    WorkspaceCreateSerializer,
+    TimezoneAutocompleteQuerySerializer,
+    WorkspaceConfigurationReadSerializer,
+    WorkspaceConfigurationSerializer,
+    WorkspaceConfigurationUpdateSerializer,
+    WorkspaceListSerializer,
     WorkspaceReadSerializer,
-    WorkspaceUpdateSerializer,
+    workspace_summary,
 )
 from tenancy.models import EmailNotificationChannel, Workspace, WorkspaceMembership
 from tenancy.rbac import Capability, require_workspace_permission
-from tenancy.services import (
-    add_workspace_member,
-    change_membership_role,
-    create_email_channel,
-    create_workspace,
-    remove_email_channel,
-    remove_workspace_member,
-    update_email_channel,
-    update_workspace,
-)
+
+
+@lru_cache(maxsize=1)
+def _timezones() -> tuple[str, ...]:
+    return tuple(sorted(available_timezones()))
+
+
+class TimezoneAutocompleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        query = TimezoneAutocompleteQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        term = query.validated_data.get("q", "").casefold()
+        matches = [
+            timezone_name
+            for timezone_name in _timezones()
+            if not term or term in timezone_name.casefold()
+        ][:20]
+        return Response(
+            {
+                "count": len(matches),
+                "results": [
+                    {"value": timezone_name, "label": timezone_name}
+                    for timezone_name in matches
+                ],
+            }
+        )
 
 
 class WorkspaceViewSet(viewsets.GenericViewSet):
     permission_classes = [IsAuthenticated]
     lookup_field = "slug"
-    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+    http_method_names = ["get", "post", "put", "head", "options"]
 
     def get_queryset(self):
         if self.request is None or not self.request.user.is_authenticated:
             return Workspace.objects.none()
         memberships = WorkspaceMembership.objects.filter(user=self.request.user)
-        return (
-            Workspace.objects.filter(memberships__user=self.request.user)
+        queryset = (
+            Workspace.objects.filter(
+                pk__in=memberships.values("workspace_id")
+            )
+            .annotate(
+                api_monitor_total=Count("monitors", distinct=True),
+                api_ready_monitor_count=Count(
+                    "monitors",
+                    filter=Q(monitors__ready=True),
+                    distinct=True,
+                ),
+                api_up_monitor_count=Count(
+                    "monitors",
+                    filter=Q(monitors__health=Monitor.Health.UP),
+                    distinct=True,
+                ),
+                api_down_monitor_count=Count(
+                    "monitors",
+                    filter=Q(monitors__health=Monitor.Health.DOWN),
+                    distinct=True,
+                ),
+                api_unknown_monitor_count=Count(
+                    "monitors",
+                    filter=Q(monitors__health=Monitor.Health.UNKNOWN),
+                    distinct=True,
+                ),
+                api_active_schedule_count=Count(
+                    "monitors",
+                    filter=Q(
+                        monitors__ready=True,
+                        monitors__status=Monitor.Status.ACTIVE,
+                    ),
+                    distinct=True,
+                ),
+                api_incident_total=Count("incidents", distinct=True),
+                api_open_incident_count=Count(
+                    "incidents",
+                    filter=Q(
+                        incidents__recovered_at__isnull=True,
+                        incidents__closed_at__isnull=True,
+                    ),
+                    distinct=True,
+                ),
+                api_awaiting_ack_count=Count(
+                    "incidents",
+                    filter=Q(
+                        incidents__acknowledged_at__isnull=True,
+                        incidents__closed_at__isnull=True,
+                    ),
+                    distinct=True,
+                ),
+                api_member_count=Count("memberships", distinct=True),
+                api_enabled_channel_count=Count(
+                    "email_channels",
+                    filter=Q(email_channels__enabled=True),
+                    distinct=True,
+                ),
+            )
             .prefetch_related(
                 Prefetch(
                     "memberships",
@@ -52,19 +129,38 @@ class WorkspaceViewSet(viewsets.GenericViewSet):
                 )
             )
             .distinct()
+            .order_by("name", "id")
         )
+        if getattr(self, "action", None) in {"retrieve", "create", "update"}:
+            queryset = queryset.prefetch_related(
+                Prefetch(
+                    "memberships",
+                    queryset=WorkspaceMembership.objects.select_related("user"),
+                    to_attr="api_configuration_members",
+                ),
+                "monitors",
+                "email_channels",
+            )
+        return queryset
 
     def get_serializer_class(self):
         if self.action == "create":
-            return WorkspaceCreateSerializer
-        if self.action in {"update", "partial_update"}:
-            return WorkspaceUpdateSerializer
+            return WorkspaceConfigurationSerializer
+        if self.action == "update":
+            return WorkspaceConfigurationUpdateSerializer
+        if self.action == "retrieve":
+            return WorkspaceConfigurationReadSerializer
+        if self.action == "list":
+            return WorkspaceListSerializer
         return WorkspaceReadSerializer
+
+    def _reload_configuration(self, workspace):
+        return self.get_queryset().get(pk=workspace.pk)
 
     def list(self, request):
         queryset = self.get_queryset()
         page = self.paginate_queryset(queryset)
-        serializer = WorkspaceReadSerializer(
+        serializer = WorkspaceListSerializer(
             page if page is not None else queryset,
             many=True,
             context=self.get_serializer_context(),
@@ -75,94 +171,62 @@ class WorkspaceViewSet(viewsets.GenericViewSet):
 
     def retrieve(self, request, slug=None):
         workspace = self.get_object()
+        require_workspace_permission(
+            request.user,
+            workspace,
+            Capability.MANAGE_WORKSPACE,
+        )
         return Response(
-            WorkspaceReadSerializer(
+            WorkspaceConfigurationReadSerializer(
                 workspace,
                 context=self.get_serializer_context(),
             ).data
         )
 
     def create(self, request):
-        serializer = WorkspaceCreateSerializer(data=request.data)
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        workspace = create_workspace(
-            creator=request.user,
-            **serializer.validated_data,
-        )
-        workspace.api_memberships = list(
-            workspace.memberships.filter(user=request.user)
-        )
+        workspace = serializer.save()
+        workspace = self._reload_configuration(workspace)
         return Response(
-            WorkspaceReadSerializer(
+            WorkspaceConfigurationReadSerializer(
                 workspace,
                 context=self.get_serializer_context(),
             ).data,
             status=status.HTTP_201_CREATED,
         )
 
-    def _update(self, request, partial):
+    def update(self, request, slug=None):
         workspace = self.get_object()
         require_workspace_permission(
             request.user,
             workspace,
             Capability.MANAGE_WORKSPACE,
         )
-        serializer = WorkspaceUpdateSerializer(
+        serializer = self.get_serializer(
             workspace,
             data=request.data,
-            partial=partial,
         )
         serializer.is_valid(raise_exception=True)
-        workspace = update_workspace(
-            actor=request.user,
-            workspace=workspace,
-            **serializer.validated_data,
-        )
-        workspace.api_memberships = list(
-            workspace.memberships.filter(user=request.user)
-        )
+        workspace = serializer.save()
+        workspace = self._reload_configuration(workspace)
         return Response(
-            WorkspaceReadSerializer(
+            WorkspaceConfigurationReadSerializer(
                 workspace,
                 context=self.get_serializer_context(),
             ).data
         )
 
-    def update(self, request, slug=None):
-        return self._update(request, partial=False)
-
-    def partial_update(self, request, slug=None):
-        return self._update(request, partial=True)
-
     @action(detail=True, methods=["get"])
     def summary(self, request, slug=None):
         workspace = self.get_object()
-        monitor_summary = workspace.monitors.aggregate(
-            total=Count("id"),
-            ready_urls=Count("id", filter=Q(ready=True)),
-            up=Count("id", filter=Q(health=Monitor.Health.UP)),
-            down=Count("id", filter=Q(health=Monitor.Health.DOWN)),
-            active_schedules=Count(
-                "id",
-                filter=Q(ready=True, status=Monitor.Status.ACTIVE),
-            ),
-        )
-        incident_summary = workspace.incidents.aggregate(
-            total=Count("id"),
-            active=Count("id", filter=Q(recovered_at__isnull=True)),
-            awaiting_acknowledgment=Count(
-                "id",
-                filter=Q(acknowledged_at__isnull=True, closed_at__isnull=True),
-            ),
-        )
         return Response(
             {
                 "workspace": WorkspaceReadSerializer(
                     workspace,
                     context=self.get_serializer_context(),
                 ).data,
-                "monitors": monitor_summary,
-                "incidents": incident_summary,
+                "summary": workspace_summary(workspace),
             }
         )
 
@@ -171,14 +235,12 @@ class WorkspaceMembershipViewSet(
     WorkspaceAccessMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
-    mixins.CreateModelMixin,
-    mixins.UpdateModelMixin,
-    mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
     permission_classes = [IsAuthenticated]
     default_capability = Capability.MANAGE_MEMBERS
-    http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
+    serializer_class = MembershipReadSerializer
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         if not hasattr(self, "workspace"):
@@ -202,76 +264,16 @@ class WorkspaceMembershipViewSet(
             queryset = queryset.order_by(ordering_fields[ordering])
         return queryset
 
-    def get_serializer_class(self):
-        if self.action == "create":
-            return MembershipCreateSerializer
-        if self.action in {"update", "partial_update"}:
-            return MembershipUpdateSerializer
-        return MembershipReadSerializer
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        try:
-            membership = add_workspace_member(
-                actor=request.user,
-                workspace=self.workspace,
-                user=serializer.user,
-                role=serializer.validated_data["role"],
-            )
-        except IntegrityError as exc:
-            raise ValidationError(
-                {"username": "That user already belongs to this workspace."}
-            ) from exc
-        return Response(
-            MembershipReadSerializer(membership).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    def _update(self, request, partial):
-        membership = self.get_object()
-        serializer = self.get_serializer(
-            membership,
-            data=request.data,
-            partial=partial,
-        )
-        serializer.is_valid(raise_exception=True)
-        membership = change_membership_role(
-            actor=request.user,
-            workspace=self.workspace,
-            membership=membership,
-            role=serializer.validated_data["role"],
-        )
-        return Response(MembershipReadSerializer(membership).data)
-
-    def update(self, request, *args, **kwargs):
-        return self._update(request, partial=False)
-
-    def partial_update(self, request, *args, **kwargs):
-        return self._update(request, partial=True)
-
-    def destroy(self, request, *args, **kwargs):
-        membership = self.get_object()
-        remove_workspace_member(
-            actor=request.user,
-            workspace=self.workspace,
-            membership=membership,
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
 class EmailChannelViewSet(
     WorkspaceAccessMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
-    mixins.CreateModelMixin,
-    mixins.UpdateModelMixin,
-    mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
     permission_classes = [IsAuthenticated]
     default_capability = Capability.MANAGE_CHANNELS
-    http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
+    serializer_class = EmailChannelReadSerializer
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         if not hasattr(self, "workspace"):
@@ -296,52 +298,3 @@ class EmailChannelViewSet(
                 raise ValidationError({"ordering": "Select a supported ordering."})
             queryset = queryset.order_by(ordering)
         return queryset
-
-    def get_serializer_class(self):
-        if self.action in {"create", "update", "partial_update"}:
-            return EmailChannelWriteSerializer
-        return EmailChannelReadSerializer
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        channel = create_email_channel(
-            actor=request.user,
-            workspace=self.workspace,
-            **serializer.validated_data,
-        )
-        return Response(
-            EmailChannelReadSerializer(channel).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    def _update(self, request, partial):
-        channel = self.get_object()
-        serializer = self.get_serializer(
-            channel,
-            data=request.data,
-            partial=partial,
-        )
-        serializer.is_valid(raise_exception=True)
-        channel = update_email_channel(
-            actor=request.user,
-            workspace=self.workspace,
-            channel=channel,
-            **serializer.validated_data,
-        )
-        return Response(EmailChannelReadSerializer(channel).data)
-
-    def update(self, request, *args, **kwargs):
-        return self._update(request, partial=False)
-
-    def partial_update(self, request, *args, **kwargs):
-        return self._update(request, partial=True)
-
-    def destroy(self, request, *args, **kwargs):
-        channel = self.get_object()
-        remove_email_channel(
-            actor=request.user,
-            workspace=self.workspace,
-            channel=channel,
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)

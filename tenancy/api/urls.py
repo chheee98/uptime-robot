@@ -1,7 +1,9 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from tenancy.api.views import (
     EmailChannelViewSet,
+    TimezoneAutocompleteView,
     WorkspaceMembershipViewSet,
     WorkspaceViewSet,
 )
@@ -22,4 +24,11 @@ router.register(
     basename="workspace-email-channel",
 )
 
-urlpatterns = router.urls
+urlpatterns = [
+    path(
+        "workspace-options/timezones/",
+        TimezoneAutocompleteView.as_view(),
+        name="timezone-autocomplete",
+    ),
+    *router.urls,
+]

@@ -272,6 +272,19 @@ cross-workspace identifiers return 404. Responses expose derived roles/capabilit
 effective monitor configuration, health, incident state, and safe delivery status
 while hiding internal task payloads and secrets.
 
+Workspace configuration is the API's single writable form aggregate, matching the
+Django admin Workspace form. `POST /api/v1/workspaces/` and Owner-only
+`PUT /api/v1/workspaces/{slug}/` save workspace defaults, monitors, memberships, and
+email channels atomically through writable nested serializers and existing domain
+services. Detail returns that complete configuration in one response. Nested IDs are
+workspace-scoped; new rows omit IDs, and deletion is explicit. Separate monitor,
+membership, and channel endpoints are read-only and filterable. Monitoring lifecycle
+commands and incident acknowledgment remain explicit POST actions.
+
+The configuration UI uses bounded authenticated autocomplete endpoints for existing
+users and IANA timezones. User search exposes only ID, username, and display name.
+Finite role and monitor schedule-mode choices remain enums in the OpenAPI contract.
+
 The first API authentication contract uses Django sessions and CSRF. A future frontend
 may use React, Next.js, or another client, and a later token/OAuth adapter may be added
 without changing the domain services or resource URLs. Collection endpoints are

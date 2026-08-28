@@ -39,33 +39,6 @@ class MonitorReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class MonitorWriteSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Monitor
-        fields = (
-            "ready",
-            "name",
-            "url",
-            "schedule_mode",
-            "cron_expression",
-            "starts_at",
-            "ends_at",
-            "max_checks",
-            "timeout_seconds",
-            "failure_threshold",
-            "expected_status_min",
-            "expected_status_max",
-        )
-        extra_kwargs = {
-            "cron_expression": {"required": False, "allow_blank": True},
-            "starts_at": {"required": False, "allow_null": True},
-            "ends_at": {"required": False, "allow_null": True},
-            "max_checks": {"required": False, "allow_null": True},
-            "timeout_seconds": {"required": False, "allow_null": True},
-            "failure_threshold": {"required": False, "allow_null": True},
-        }
-
-
 class MonitorCheckSerializer(serializers.ModelSerializer):
     outcome = serializers.SerializerMethodField()
 

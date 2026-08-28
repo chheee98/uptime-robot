@@ -105,14 +105,70 @@ initial first-party frontend:
    `X-CSRFToken` header.
 3. Send cookies with later requests and include `X-CSRFToken` on every mutation.
 
-The main resources are:
+The workspace is the single writable configuration aggregate:
 
-- `/api/v1/workspaces/` for workspace creation, settings, and summaries.
-- `/api/v1/workspaces/{slug}/members/` and `email-channels/` for Owner settings.
+- `GET /api/v1/workspaces/` returns compact workspace and monitoring summaries.
+- `POST /api/v1/workspaces/` creates a workspace with nested monitors, members, and
+  email channels atomically.
+- `GET /api/v1/workspaces/{slug}/` returns the complete Owner configuration.
+- `PUT /api/v1/workspaces/{slug}/` replaces that complete configuration atomically.
+- Nested existing rows include `id`; new rows omit it; deletion uses `delete: true`.
+- Every existing nested row must be included in `PUT`. Partial updates are rejected.
+
+Focused resource endpoints are read-only and filterable:
+
+- `/api/v1/users/autocomplete/?q=...` searches active users by username or name for
+  membership rows. Queries require at least two characters, return at most 20 results,
+  and do not expose email or account metadata.
+- `/api/v1/workspace-options/timezones/?q=...` searches IANA timezone names.
+- `/api/v1/workspaces/{slug}/members/` and `email-channels/`.
 - `/api/v1/workspaces/{slug}/monitors/` and nested check history.
 - `/api/v1/workspaces/{slug}/monitoring/` for run, activate, and pause actions.
 - `/api/v1/workspaces/{slug}/incidents/` for incidents, paginated delivery history,
   and acknowledgment.
+
+A configuration payload has this shape:
+
+```json
+{
+  "name": "Platform",
+  "timezone": "UTC",
+  "default_cron_expression": "*/5 * * * *",
+  "default_request_timeout_seconds": 10,
+  "default_failure_threshold": 3,
+  "incident_auto_close_minutes": 1440,
+  "monitors": [{
+    "id": 12,
+    "ready": true,
+    "name": "Website",
+    "url": "https://example.com",
+    "schedule_mode": "cron",
+    "cron_expression": "",
+    "starts_at": null,
+    "ends_at": null,
+    "max_checks": null,
+    "timeout_seconds": null,
+    "failure_threshold": null,
+    "expected_status_min": 200,
+    "expected_status_max": 399
+  }],
+  "members": [
+    {"id": 7, "username": "owner@example.com", "role": "owner"}
+  ],
+  "email_channels": [{
+    "id": 4,
+    "name": "Operations",
+    "recipient": "ops@example.com",
+    "enabled": true
+  }]
+}
+```
+
+For creation, omit nested IDs and optionally omit the creator from `members`; the API
+adds the creator as Owner. A full update must include that Owner row.
+
+Role and monitor schedule-mode fields are small fixed enums represented in the OpenAPI
+schema; they do not need autocomplete endpoints.
 
 Every tenant resource is resolved through the signed-in user's workspace membership.
 Collections are paginated, cross-workspace identifiers return 404, and errors use a

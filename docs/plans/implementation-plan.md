@@ -194,6 +194,13 @@ to it.
   internal task payloads, or implementation-only workflow state.
 - Return datetimes as timezone-aware ISO 8601 values, use consistent validation/error
   responses, and paginate collection and history endpoints.
+- Model the Django admin Workspace form as one API aggregate. Workspace create and full
+  update accept nested monitors, memberships, and email channels in one atomic request;
+  workspace detail returns the same related data in one response. Existing nested rows
+  use their IDs, new rows omit an ID, and removal requires `delete: true`.
+- Do not support partial workspace updates. `PUT` represents a complete configuration
+  submission and must include every existing nested row, including rows marked for
+  deletion.
 
 ### Authentication and tenant safety
 
@@ -213,12 +220,15 @@ to it.
 ### API resources
 
 - Accounts: authenticated user/session information.
-- Workspaces: list, create, retrieve, update settings, and dashboard summary.
-- Memberships: list, add by username, change role, and remove while preserving the
-  final-Owner invariant.
-- Email channels: list, create, update, enable/disable, and remove.
-- Monitors: list, create, retrieve, update, expose effective configuration and health,
-  and paginate check history.
+- Workspace form assistance: limited authenticated user autocomplete for membership
+  rows and IANA timezone autocomplete. Do not expose user email or account metadata in
+  autocomplete results; fixed role and schedule-mode choices remain OpenAPI enums.
+- Workspaces: a compact list with health and incident counts; atomic nested create;
+  Owner-only aggregate configuration detail and full update; dashboard summary.
+- Memberships and email channels: configured through the workspace aggregate, with
+  separate Owner-only read/filter endpoints for focused views.
+- Monitors: configured through the workspace aggregate, with separate read/filter
+  endpoints exposing health, effective configuration, and paginated check history.
 - Workspace monitoring actions: run all Ready URLs now, activate Ready cron schedules,
   and pause workspace schedules. Action responses report the affected or queued count.
 - Incidents: list, retrieve derived state and delivery history, and acknowledge as an
@@ -233,6 +243,12 @@ Acceptance tests:
 - Cross-workspace resource IDs return 404 and never disclose another tenant's data.
 - API mutations reuse domain services, including final-Owner protection, Ready monitor
   selection, schedule semantics, incident acknowledgment, and enqueue idempotency.
+- Workspace configuration create/update is atomic, scopes every nested ID to that
+  workspace, rejects partial nested submissions, and rolls back all changes on error.
+- Workspace list responses include useful monitor health, Ready, active-schedule,
+  incident, member, and enabled-channel counts without loading the full configuration.
+- User and timezone autocomplete endpoints are authenticated, bounded, sanitized, and
+  covered by the OpenAPI document.
 - Lists are paginated and support documented filtering or ordering where useful for a
   modern dashboard: monitors, checks, incidents, members, channels, and deliveries.
 - Validation errors are field-addressable and stable enough for frontend forms.
