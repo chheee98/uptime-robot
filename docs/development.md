@@ -9,6 +9,7 @@ See the project [README](../README.md) for the business concepts and incident fl
 - Django 6.1
 - PostgreSQL and psycopg 3; there is intentionally no SQLite fallback
 - django-absurd 1.0.0 from PyPI
+- Django REST Framework 3.18
 - Docker with Compose for the recommended development runtime
 
 Dependencies are pinned in `requirements.txt`. The adjacent `django-absurd` source
@@ -27,6 +28,8 @@ If a default host port is occupied, override `APP_PORT`, `MAILPIT_UI_PORT`,
 Available development endpoints:
 
 - Application: <http://localhost:8000/>
+- JSON API: <http://localhost:8000/api/v1/>
+- OpenAPI schema: <http://localhost:8000/api/v1/schema/>
 - Workspaces: <http://localhost:8000/workspaces/>
 - Health check: <http://localhost:8000/healthz/>
 - Django admin: <http://localhost:8000/admin/>
@@ -92,6 +95,36 @@ Inside Docker, `localhost` refers to the monitoring worker container. Use
 The monitored server must also accept that hostname; otherwise Django may return HTTP
 400 because of its `ALLOWED_HOSTS` configuration.
 
+## Frontend API
+
+The versioned API is served under `/api/v1/`. It uses Django sessions and CSRF for the
+initial first-party frontend:
+
+1. `GET /api/v1/auth/csrf/` to receive a CSRF cookie and token.
+2. `POST /api/v1/auth/login/` with `username`, `password`, and the token in the
+   `X-CSRFToken` header.
+3. Send cookies with later requests and include `X-CSRFToken` on every mutation.
+
+The main resources are:
+
+- `/api/v1/workspaces/` for workspace creation, settings, and summaries.
+- `/api/v1/workspaces/{slug}/members/` and `email-channels/` for Owner settings.
+- `/api/v1/workspaces/{slug}/monitors/` and nested check history.
+- `/api/v1/workspaces/{slug}/monitoring/` for run, activate, and pause actions.
+- `/api/v1/workspaces/{slug}/incidents/` for incidents, paginated delivery history,
+  and acknowledgment.
+
+Every tenant resource is resolved through the signed-in user's workspace membership.
+Collections are paginated, cross-workspace identifiers return 404, and errors use a
+stable `error` object. Collection query parameters include monitor health, lifecycle,
+mode and Ready state; check outcome and execution mode; incident monitor and state;
+member role; channel enabled state; delivery kind and delivery state. Supported lists
+also accept an `ordering` parameter. Generate the JSON contract with:
+
+```console
+python manage.py generateschema --format openapi-json --file openapi.json
+```
+
 ## Email configuration
 
 Mailpit is the default SMTP server. To send to real addresses, replace the email
@@ -152,4 +185,3 @@ docker compose run --rm test pytest
 Workflow tests use PostgreSQL transaction support, the `dj_absurd` fixture, queue
 draining, emitted events, and frozen time. HTTP and SMTP must be mocked; automated
 tests must not contact real external services.
-

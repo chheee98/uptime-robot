@@ -166,9 +166,10 @@ Acceptance tests:
 
 ## Phase 7: Frontend API
 
-Status: planned. This phase exposes the existing product capabilities for a separate
-frontend project. The frontend technology is intentionally undecided; the API must be
-usable by React, Next.js, or another HTTP client without coupling the backend to it.
+Status: implemented. This phase exposes the existing product capabilities for a
+separate frontend project. The frontend technology is intentionally undecided; the API
+must be usable by React, Next.js, or another HTTP client without coupling the backend
+to it.
 
 ### Structure and contract
 
