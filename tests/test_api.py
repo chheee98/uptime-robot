@@ -2,7 +2,11 @@ import json
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
+from django.db import connection
 from django.contrib.auth import get_user_model
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -735,3 +739,133 @@ def test_openapi_schema_lists_public_phase_seven_routes():
         "/api/v1/workspaces/{workspace_slug}/incidents/{id}/deliveries/"
         in schema["paths"]
     )
+
+
+@pytest.mark.django_db
+def test_api_page_size_is_capped(api_users, api_workspace):
+    for index in range(5):
+        create_monitor(
+            actor=api_users["owner"],
+            workspace=api_workspace,
+            name=f"Monitor {index}",
+            url=f"https://example.com/{index}",
+        )
+    client = authenticated_client(api_users["viewer"])
+
+    with override_settings(API_PAGE_SIZE=1, API_MAX_PAGE_SIZE=2):
+        response = client.get(
+            f"/api/v1/workspaces/{api_workspace.slug}/monitors/",
+            {"page_size": 100},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 5
+    assert len(response.json()["results"]) == 2
+
+
+@pytest.mark.django_db
+def test_api_mutations_are_throttled_but_reads_are_not(
+    monkeypatch,
+    api_users,
+    api_workspace,
+):
+    monkeypatch.setattr(
+        "monitoring.api.views.enqueue_ready_monitor_checks",
+        lambda **kwargs: 0,
+    )
+    cache.clear()
+    client = authenticated_client(api_users["member"])
+    action_url = f"/api/v1/workspaces/{api_workspace.slug}/monitoring/run-now/"
+
+    with override_settings(API_MUTATION_RATE="1/minute"):
+        first = client.post(action_url, {}, format="json")
+        throttled = client.post(action_url, {}, format="json")
+        reads = [client.get("/api/v1/workspaces/") for _ in range(3)]
+    cache.clear()
+
+    assert first.status_code == 202
+    assert throttled.status_code == 429
+    assert throttled.json()["error"]["code"] == "throttled"
+    assert all(response.status_code == 200 for response in reads)
+
+
+@pytest.mark.django_db
+def test_api_rejects_oversized_json_with_sanitized_error(api_users):
+    client = authenticated_client(api_users["owner"])
+
+    with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=64):
+        response = client.post(
+            "/api/v1/workspaces/",
+            {"name": "x" * 200},
+            format="json",
+        )
+
+    assert response.status_code == 413
+    assert response.json() == {
+        "error": {
+            "code": "request_too_large",
+            "message": "The request exceeds the configured size limit.",
+        }
+    }
+
+
+def test_api_cors_preflight_allows_only_configured_origin():
+    client = APIClient()
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://frontend.example"]):
+        allowed = client.options(
+            "/api/v1/workspaces/",
+            HTTP_ORIGIN="https://frontend.example",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+        )
+        denied = client.options(
+            "/api/v1/workspaces/",
+            HTTP_ORIGIN="https://untrusted.example",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+        )
+
+    assert allowed["access-control-allow-origin"] == "https://frontend.example"
+    assert allowed["access-control-allow-credentials"] == "true"
+    assert "access-control-allow-origin" not in denied
+
+
+@pytest.mark.django_db
+def test_unhandled_api_errors_are_sanitized(
+    monkeypatch,
+    api_users,
+):
+    from tenancy.api.views import WorkspaceViewSet
+
+    def fail(_self):
+        raise RuntimeError("secret internal diagnostic")
+
+    monkeypatch.setattr(WorkspaceViewSet, "get_queryset", fail)
+    client = authenticated_client(api_users["owner"])
+    response = client.get("/api/v1/workspaces/")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {
+            "code": "server_error",
+            "message": "The request could not be completed.",
+        }
+    }
+    assert b"secret internal diagnostic" not in response.content
+
+
+@pytest.mark.django_db
+def test_workspace_list_query_count_does_not_grow_with_workspace_count(api_users):
+    for index in range(4):
+        create_workspace(
+            creator=api_users["owner"],
+            name=f"Query workspace {index}",
+            slug=f"query-workspace-{index}",
+        )
+    client = authenticated_client(api_users["owner"])
+
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get("/api/v1/workspaces/")
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 4
+    assert len(queries) <= 4

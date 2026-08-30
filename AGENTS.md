@@ -39,6 +39,11 @@ documents synchronized with product decisions.
   versioned workflow for incompatible changes.
 - Email uses the idempotent `NotificationDelivery` outbox. Opening and recovery emails
   are sent independently; retries must not duplicate already-sent messages.
+- Keep cross-origin API access exact-origin and credentialed; every configured CORS
+  origin must also be trusted by CSRF. Preserve mutation throttling, request/page caps,
+  and sanitized API errors.
+- Keep incident task/event retention longer than the maximum incident lifetime. Check
+  history cleanup must preserve evidence referenced by incidents that are not closed.
 - PostgreSQL constraints and transactional services must protect concurrency and
   tenant invariants. Add migrations for model changes.
 

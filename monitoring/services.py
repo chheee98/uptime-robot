@@ -1,6 +1,8 @@
+from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -175,3 +177,30 @@ def enqueue_ready_monitor_checks(*, actor: Any, workspace: Workspace) -> int:
         )
         queued += 1
     return queued
+
+
+def delete_expired_monitor_checks(*, now=None) -> int:
+    """Delete one bounded batch of old check history, preserving active evidence."""
+    from incidents.models import Incident
+    from monitoring.models import MonitorCheck
+
+    retention_days = settings.MONITOR_CHECK_RETENTION_DAYS
+    batch_size = settings.MONITOR_CHECK_CLEANUP_BATCH_SIZE
+    if retention_days < 1 or batch_size < 1:
+        raise ValueError("Monitor-check retention settings must be positive.")
+
+    cutoff = (now or timezone.now()) - timedelta(days=retention_days)
+    active_trigger_checks = Incident.objects.filter(
+        closed_at__isnull=True,
+        trigger_check__isnull=False,
+    ).values("trigger_check_id")
+    check_ids = list(
+        MonitorCheck.objects.filter(created_at__lt=cutoff)
+        .exclude(pk__in=active_trigger_checks)
+        .order_by("created_at", "pk")
+        .values_list("pk", flat=True)[:batch_size]
+    )
+    if not check_ids:
+        return 0
+    _, deleted_by_model = MonitorCheck.objects.filter(pk__in=check_ids).delete()
+    return deleted_by_model.get(MonitorCheck._meta.label, 0)

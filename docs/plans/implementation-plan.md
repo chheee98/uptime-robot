@@ -258,6 +258,10 @@ Acceptance tests:
 
 ## Phase 8: Hardening and final verification
 
+Status: implemented. The Compose smoke scenario remains an explicit release check run
+by the developer because Docker lifecycle commands are developer-operated in this
+repository.
+
 - Add CSRF, POST-only mutation actions, secure cookie settings, and production settings.
 - Harden API trusted origins, CORS policy if deployed cross-origin, throttling for
   mutation endpoints, request-size limits, and security headers.
@@ -270,6 +274,18 @@ Acceptance tests:
   project.
 - Verify API query counts, pagination limits, schema generation, and error sanitization.
 - Run the complete test suite and an end-to-end Compose smoke test.
+
+Implementation notes:
+
+- Exact-origin credentialed CORS is opt-in and must agree with trusted CSRF origins.
+- API mutations are throttled per authenticated user; request size and pagination are
+  capped through environment settings.
+- Monitor checks are cleaned in bounded batches, while native django-absurd cleanup
+  uses separate monitoring and incident retention windows. Incident event retention is
+  system-checked against the maximum incident lifetime.
+- Partial indexes match due-monitor, active-incident, and automatic-close queries.
+- Background logs include stable domain identifiers and API 500 responses do not expose
+  internal exception text.
 
 Final verification scenario:
 

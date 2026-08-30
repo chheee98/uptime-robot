@@ -1,6 +1,7 @@
 Django==6.1
 croniter==6.0.0
 django-absurd==1.0.0
+django-cors-headers==4.9.0
 djangorestframework==3.18.0
 gunicorn==26.2.0
 httpx==0.28.1

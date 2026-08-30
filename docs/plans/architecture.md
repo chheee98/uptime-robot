@@ -291,6 +291,27 @@ without changing the domain services or resource URLs. Collection endpoints are
 paginated, timestamps use timezone-aware ISO 8601 values, errors are consistent, and
 the public contract is represented by generated OpenAPI documentation.
 
+Cross-origin API access is disabled until exact frontend origins are configured for
+both CORS and CSRF. Credentialed wildcard origins are never allowed. Mutation requests
+are rate-limited per authenticated user, request bodies and client-selected page sizes
+are capped, and unexpected API failures return a generic JSON error while detailed
+diagnostics remain server-side.
+
+## Operations and retention
+
+Due-monitor dispatch and recovered-incident reconciliation use partial PostgreSQL
+indexes matching their ready/active and unresolved predicates. Worker and workflow logs
+are structured around workspace, monitor, incident, check, delivery, task, and queue
+identifiers so one outage can be traced without logging SMTP credentials or task
+payloads.
+
+Application check history is retained for 90 days by default and deleted in bounded
+daily batches. Evidence referenced by an incident that has not closed is protected.
+django-absurd terminal monitoring rows default to 14 days; incident tasks and events
+default to 30 days. The incident retention setting must remain longer than the maximum
+seven-day recovered-incident automatic-close window, preventing a durable event from
+being deleted before its waiting workflow consumes it.
+
 ## Reference interface
 
 The existing interface is intentionally small and server rendered. It is retained for

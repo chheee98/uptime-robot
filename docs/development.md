@@ -181,6 +181,15 @@ also accept an `ordering` parameter. Generate the JSON contract with:
 python manage.py generateschema --format openapi-json --file openapi.json
 ```
 
+API collections default to 20 rows, accept `page_size`, and cap it at 100. Authenticated
+mutations are throttled per user at 120 requests per minute, and request bodies are
+limited to 1 MiB by default. These limits are configurable through `API_PAGE_SIZE`,
+`API_MAX_PAGE_SIZE`, `API_MUTATION_RATE`, and `API_MAX_REQUEST_BYTES`.
+
+For a frontend on another origin, add its exact origin to both
+`DJANGO_CORS_ALLOWED_ORIGINS` and `DJANGO_CSRF_TRUSTED_ORIGINS`. CORS applies only to
+`/api/`, allows credentials, and never uses a wildcard origin.
+
 ## Email configuration
 
 Mailpit is the default SMTP server. To send to real addresses, replace the email
@@ -201,6 +210,48 @@ Use the provider's SMTP username and app password. Enable only one of
 `EMAIL_USE_TLS` and `EMAIL_USE_SSL`; implicit TLS commonly uses port 465 with
 `EMAIL_USE_SSL=true`. Restart `worker-incidents` after changing email settings because
 that process sends messages.
+
+## Production security
+
+Production HTTPS deployments should set:
+
+```dotenv
+DJANGO_DEBUG=false
+DJANGO_ALLOWED_HOSTS=api.example.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://app.example.com
+DJANGO_CORS_ALLOWED_ORIGINS=https://app.example.com
+DJANGO_SESSION_COOKIE_SECURE=true
+DJANGO_CSRF_COOKIE_SECURE=true
+DJANGO_SECURE_SSL_REDIRECT=true
+DJANGO_SECURE_HSTS_SECONDS=31536000
+DJANGO_TRUST_X_FORWARDED_PROTO=true
+```
+
+Enable `DJANGO_TRUST_X_FORWARDED_PROTO` only behind a proxy that removes untrusted
+incoming `X-Forwarded-Proto` headers. Roll out HSTS carefully; include subdomains or
+preload only when every affected hostname permanently supports HTTPS. Validate the
+deployment configuration with `python manage.py check --deploy`.
+
+The application also sends no-sniff, same-origin referrer/opener, and deny-framing
+headers. API validation, throttle, oversized-request, and unexpected-server errors use
+the same safe JSON error envelope.
+
+## Retention and operational logs
+
+- Monitor checks older than `MONITOR_CHECK_RETENTION_DAYS` (default 90) are removed in
+  bounded daily batches. Trigger checks for incidents that are not closed are retained.
+- django-absurd terminal monitoring history defaults to 14 days. Incident workflow and
+  event history defaults to 30 days, safely beyond the maximum seven-day automatic-close
+  window. Native Absurd cleanup runs daily at 03:00.
+- Run `python manage.py cleanup_monitor_checks` for one on-demand application-history
+  batch, or `python manage.py absurd_cleanup` for one on-demand Absurd cleanup.
+- Worker logs default to one JSON object per line and include workspace, monitor,
+  incident, delivery, check, task, queue, and outcome identifiers when relevant. Set
+  `DJANGO_LOG_FORMAT=text` for compact local logs.
+
+Do not reduce `ABSURD_INCIDENT_RETENTION_DAYS` to seven days or less. The system check
+rejects a value that could remove an acknowledgment or recovery event before its
+workflow consumes it.
 
 ## Migrations and durable workflows
 
@@ -225,6 +276,7 @@ Local verification:
 ```console
 .venv/bin/pytest -q
 .venv/bin/python manage.py check
+.venv/bin/python manage.py check --deploy
 .venv/bin/python manage.py makemigrations --check --dry-run
 git diff --check
 ```
@@ -233,6 +285,7 @@ Equivalent Compose checks:
 
 ```console
 docker compose run --rm web python manage.py check
+docker compose run --rm web python manage.py check --deploy
 docker compose run --rm web python manage.py check django_absurd
 docker compose run --rm web python manage.py absurd_sync_queues --check
 docker compose run --rm test pytest

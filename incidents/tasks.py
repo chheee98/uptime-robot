@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.tasks import task
 from django.utils import timezone
@@ -24,6 +26,7 @@ RETRY_STRATEGY = {
 }
 EMAIL_MAX_ATTEMPTS = 5
 AUTO_CLOSE_BATCH_SIZE = 100
+logger = logging.getLogger(__name__)
 
 
 def enqueue_incident_workflow(incident_id: int):
@@ -61,6 +64,16 @@ def send_notification_email(context, delivery_id: int) -> int:
             .get(pk=delivery_id)
         )
         if delivery.state == NotificationDelivery.State.SENT:
+            logger.info(
+                "Skipped already-sent notification delivery",
+                extra={
+                    "queue": "incidents",
+                    "workspace_id": delivery.workspace_id,
+                    "monitor_id": delivery.incident.monitor_id,
+                    "incident_id": delivery.incident_id,
+                    "delivery_id": delivery.pk,
+                },
+            )
             return delivery.pk
         delivery.attempt_count = max(delivery.attempt_count + 1, context.attempt)
         delivery.last_attempt_at = timezone.now()
@@ -94,6 +107,18 @@ def send_notification_email(context, delivery_id: int) -> int:
             failed_delivery.save(
                 update_fields=("state", "last_error", "updated_at")
             )
+        logger.warning(
+            "Notification delivery failed",
+            extra={
+                "queue": "incidents",
+                "workspace_id": delivery.workspace_id,
+                "monitor_id": delivery.incident.monitor_id,
+                "incident_id": delivery.incident_id,
+                "delivery_id": delivery.pk,
+                "outcome": "failed",
+            },
+            exc_info=True,
+        )
         raise
 
     with transaction.atomic():
@@ -107,6 +132,17 @@ def send_notification_email(context, delivery_id: int) -> int:
             sent_delivery.save(
                 update_fields=("state", "sent_at", "last_error", "updated_at")
             )
+    logger.info(
+        "Sent incident notification email",
+        extra={
+            "queue": "incidents",
+            "workspace_id": delivery.workspace_id,
+            "monitor_id": delivery.incident.monitor_id,
+            "incident_id": delivery.incident_id,
+            "delivery_id": delivery.pk,
+            "outcome": "sent",
+        },
+    )
     return delivery_id
 
 
@@ -135,6 +171,10 @@ def close_due_recovered_incidents() -> int:
     for incident_id in incident_ids:
         _, changed = close_recovered_incident_automatically(incident_id)
         closed += int(changed)
+    logger.info(
+        "Reconciled overdue recovered incidents",
+        extra={"queue": "incidents", "count": closed},
+    )
     return closed
 
 
@@ -143,6 +183,15 @@ def close_due_recovered_incidents() -> int:
 def incident_workflow_v1(incident_id: int) -> int:
     """Stable v1 workflow: notify, wait for ack, wait for recovery, close."""
     context = get_absurd_context()
+    incident = Incident.objects.only("workspace_id", "monitor_id").get(pk=incident_id)
+    log_context = {
+        "queue": "incidents",
+        "workspace_id": incident.workspace_id,
+        "monitor_id": incident.monitor_id,
+        "incident_id": incident_id,
+        "task_id": context.absurd_ctx.task_id,
+    }
+    logger.info("Started or resumed incident workflow", extra=log_context)
 
     opening_deliveries = context.step(
         "prepare-opening-notification-deliveries",
@@ -185,6 +234,7 @@ def incident_workflow_v1(incident_id: int) -> int:
             recovery_channels,
         ),
     )
+    logger.info("Completed incident workflow", extra=log_context)
     return incident_id
 
 

@@ -8,6 +8,9 @@ from django.db import models
 from django.utils.text import slugify
 
 
+MAX_INCIDENT_AUTO_CLOSE_MINUTES = 10080
+
+
 def validate_timezone(value: str) -> None:
     try:
         ZoneInfo(value)
@@ -63,7 +66,10 @@ class Workspace(models.Model):
     )
     incident_auto_close_minutes = models.PositiveIntegerField(
         default=1440,
-        validators=[MinValueValidator(1), MaxValueValidator(10080)],
+        validators=[
+            MinValueValidator(1),
+            MaxValueValidator(MAX_INCIDENT_AUTO_CLOSE_MINUTES),
+        ],
         help_text=(
             "Automatically close a recovered, unacknowledged incident after this "
             "many minutes. The default is 1440 minutes (24 hours)."

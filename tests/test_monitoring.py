@@ -16,6 +16,7 @@ from monitoring.models import Monitor, MonitorCheck
 from monitoring.services import (
     activate_ready_monitors,
     create_monitor,
+    delete_expired_monitor_checks,
     enqueue_ready_monitor_checks,
     pause_workspace_monitors,
 )
@@ -466,6 +467,47 @@ def test_monitor_check_history_renders_and_slot_is_unique(
     assert response.status_code == 200
     assert "204" in response.content.decode()
     assert "42 ms" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_monitor_check_retention_is_bounded_and_preserves_active_incident_evidence(
+    settings,
+    cron_monitor,
+    monitor_workspace,
+):
+    from incidents.models import Incident
+
+    settings.MONITOR_CHECK_RETENTION_DAYS = 30
+    settings.MONITOR_CHECK_CLEANUP_BATCH_SIZE = 1
+    now = timezone.now()
+    checks = []
+    for offset in (40, 39, 1):
+        checked_at = now - timedelta(days=offset)
+        check = MonitorCheck.objects.create(
+            workspace=monitor_workspace,
+            monitor=cron_monitor,
+            execution_mode=MonitorCheck.ExecutionMode.SCHEDULED,
+            scheduled_for=checked_at,
+            checked_at=checked_at,
+            success=False,
+            failure_reason="retention test",
+        )
+        MonitorCheck.objects.filter(pk=check.pk).update(created_at=checked_at)
+        checks.append(check)
+    Incident.objects.create(
+        workspace=monitor_workspace,
+        monitor=cron_monitor,
+        trigger_check=checks[0],
+        opened_at=checks[0].checked_at,
+        failure_summary="retention test",
+    )
+
+    deleted = delete_expired_monitor_checks(now=now)
+
+    assert deleted == 1
+    assert MonitorCheck.objects.filter(pk=checks[0].pk).exists()
+    assert not MonitorCheck.objects.filter(pk=checks[1].pk).exists()
+    assert MonitorCheck.objects.filter(pk=checks[2].pk).exists()
 
 
 @pytest.mark.django_db

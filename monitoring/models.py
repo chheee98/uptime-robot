@@ -173,6 +173,16 @@ class Monitor(models.Model):
                 fields=("workspace", "health"),
                 name="monitoring_ws_health_idx",
             ),
+            models.Index(
+                fields=("next_check_at", "id"),
+                condition=Q(
+                    ready=True,
+                    schedule_mode="cron",
+                    status="active",
+                    next_check_at__isnull=False,
+                ),
+                name="monitoring_due_ready_idx",
+            ),
         ]
 
     def __str__(self) -> str:

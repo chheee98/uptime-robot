@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ from tenancy.rbac import Capability, require_workspace_permission
 
 
 INCIDENT_QUEUE = "incidents"
+logger = logging.getLogger(__name__)
 
 
 def acknowledgment_event_name(incident_id: int) -> str:
@@ -125,6 +127,17 @@ def open_incident_if_threshold_reached(
     result = enqueue_incident_workflow(incident.pk)
     incident.workflow_task_id = result.id
     incident.save(update_fields=("workflow_task_id", "updated_at"))
+    logger.info(
+        "Opened incident",
+        extra={
+            "queue": INCIDENT_QUEUE,
+            "workspace_id": incident.workspace_id,
+            "monitor_id": incident.monitor_id,
+            "incident_id": incident.pk,
+            "check_id": check.pk,
+            "task_id": result.id,
+        },
+    )
     return incident
 
 
@@ -173,6 +186,16 @@ def recover_active_incident(
         },
         queue=INCIDENT_QUEUE,
     )
+    logger.info(
+        "Recorded incident recovery",
+        extra={
+            "queue": INCIDENT_QUEUE,
+            "workspace_id": incident.workspace_id,
+            "monitor_id": incident.monitor_id,
+            "incident_id": incident.pk,
+            "check_id": check.pk,
+        },
+    )
     return incident
 
 
@@ -210,6 +233,15 @@ def acknowledge_incident(
             "acknowledged_at": locked_incident.acknowledged_at.isoformat(),
         },
         queue=INCIDENT_QUEUE,
+    )
+    logger.info(
+        "Acknowledged incident",
+        extra={
+            "queue": INCIDENT_QUEUE,
+            "workspace_id": locked_incident.workspace_id,
+            "monitor_id": locked_incident.monitor_id,
+            "incident_id": locked_incident.pk,
+        },
     )
     return locked_incident, True
 
@@ -261,6 +293,15 @@ def close_recovered_incident_automatically(incident_id: int) -> tuple[int, bool]
         },
         queue=INCIDENT_QUEUE,
     )
+    logger.info(
+        "Automatically closed recovered incident",
+        extra={
+            "queue": INCIDENT_QUEUE,
+            "workspace_id": incident.workspace_id,
+            "monitor_id": incident.monitor_id,
+            "incident_id": incident.pk,
+        },
+    )
     return incident.pk, True
 
 
@@ -277,4 +318,13 @@ def close_recovered_incident(incident_id: int) -> int:
         incident.recovered_at,
     )
     incident.save(update_fields=("closed_at", "updated_at"))
+    logger.info(
+        "Closed acknowledged recovered incident",
+        extra={
+            "queue": INCIDENT_QUEUE,
+            "workspace_id": incident.workspace_id,
+            "monitor_id": incident.monitor_id,
+            "incident_id": incident.pk,
+        },
+    )
     return incident.pk

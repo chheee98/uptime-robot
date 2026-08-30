@@ -117,6 +117,21 @@ class Incident(models.Model):
                 fields=("monitor", "recovered_at"),
                 name="incidents_mon_recovery_idx",
             ),
+            models.Index(
+                fields=("workspace", "-opened_at"),
+                condition=Q(closed_at__isnull=True),
+                name="incidents_ws_active_idx",
+            ),
+            models.Index(
+                fields=("auto_close_due_at", "id"),
+                condition=Q(
+                    recovered_at__isnull=False,
+                    acknowledged_at__isnull=True,
+                    closed_at__isnull=True,
+                    auto_close_due_at__isnull=False,
+                ),
+                name="incidents_auto_close_idx",
+            ),
         ]
 
     def __str__(self) -> str:

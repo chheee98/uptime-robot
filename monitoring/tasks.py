@@ -16,6 +16,7 @@ from django.utils import timezone
 from django_absurd import absurd_params
 
 from monitoring.models import Monitor, MonitorCheck, validate_monitor_url
+from monitoring.services import delete_expired_monitor_checks
 
 
 logger = logging.getLogger(__name__)
@@ -144,8 +145,22 @@ def dispatch_due_checks() -> int:
             enqueued += 1
 
     if enqueued:
-        logger.info("Dispatched %s due monitor checks", enqueued)
+        logger.info(
+            "Dispatched due monitor checks",
+            extra={"queue": "monitoring", "count": enqueued},
+        )
     return enqueued
+
+
+@task(queue_name="monitoring")
+@absurd_params(max_attempts=5, retry_strategy=RETRY_STRATEGY)
+def cleanup_monitor_check_history() -> int:
+    deleted = delete_expired_monitor_checks()
+    logger.info(
+        "Cleaned monitor check history",
+        extra={"queue": "monitoring", "count": deleted},
+    )
+    return deleted
 
 
 def perform_http_check(monitor: Monitor) -> HttpCheckOutcome:
@@ -222,7 +237,10 @@ def run_monitor_check(
     try:
         monitor = Monitor.objects.select_related("workspace").get(pk=monitor_id)
     except Monitor.DoesNotExist:
-        logger.info("Monitor %s was deleted before its check ran", monitor_id)
+        logger.info(
+            "Monitor was deleted before its check ran",
+            extra={"queue": "monitoring", "monitor_id": monitor_id},
+        )
         return None
 
     outcome = perform_http_check(monitor)
@@ -292,10 +310,11 @@ def run_monitor_check(
     logger.info(
         "Completed monitor check",
         extra={
+            "queue": "monitoring",
             "workspace_id": monitor.workspace_id,
             "monitor_id": monitor_id,
             "check_id": check.pk,
-            "success": outcome.success,
+            "outcome": "up" if outcome.success else "down",
         },
     )
     return check.pk
