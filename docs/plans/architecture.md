@@ -154,9 +154,16 @@ The dispatcher:
 
 1. Selects Ready, active, due monitors in a short transaction using
    `select_for_update(skip_locked=True)`.
-2. Advances each monitor's `next_check_at` to its next cron occurrence without drift.
-3. Enqueues one `check_monitor` task per scheduled slot.
-4. Uses `monitor-check:<monitor-id>:<scheduled-slot>` as the enqueue idempotency key.
+2. Replaces a slot more than 60 seconds overdue with one current-time check instead of
+   replaying missed availability history.
+3. Advances each monitor's `next_check_at` to the next future cron occurrence.
+4. Enqueues one `check_monitor` task per selected slot.
+5. Uses `monitor-check:<monitor-id>:<scheduled-slot>` as the enqueue idempotency key.
+
+The worker also discards persisted scheduled tasks that are more than 60 seconds old.
+Missed checks do not affect monitor counters, health, or incidents; downtime of the
+monitoring system is treated as an unknown observation gap. Manual checks are never
+discarded by this misfire policy.
 
 Exactly one beat process runs. Workers are separated into monitoring and incident
 queues so a large batch of HTTP checks cannot starve incident email delivery.

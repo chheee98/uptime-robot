@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import perf_counter
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
@@ -21,6 +21,7 @@ from monitoring.services import delete_expired_monitor_checks
 
 logger = logging.getLogger(__name__)
 DISPATCH_BATCH_SIZE = 100
+SCHEDULE_MISFIRE_GRACE = timedelta(seconds=60)
 MAX_REDIRECTS = 5
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 RETRY_STRATEGY = {
@@ -64,6 +65,10 @@ def _scheduled_idempotency_key(monitor_id: int, slot: datetime) -> str:
     return f"monitor-check:{monitor_id}:scheduled:{_utc_iso(slot)}"
 
 
+def _is_stale_scheduled_slot(slot: datetime, now: datetime) -> bool:
+    return now - slot > SCHEDULE_MISFIRE_GRACE
+
+
 def enqueue_monitor_check(
     *,
     monitor_id: int,
@@ -84,6 +89,36 @@ def _complete_schedule(monitor: Monitor) -> None:
     monitor.status = Monitor.Status.COMPLETED
     monitor.next_check_at = None
     monitor.save(update_fields=("status", "next_check_at", "updated_at"))
+
+
+def _resume_schedule_after_stale_final_task(
+    *,
+    monitor_id: int,
+    now: datetime,
+) -> None:
+    """Undo completion that anticipated a final task which is now being skipped."""
+    with transaction.atomic():
+        monitor = (
+            Monitor.objects.select_for_update()
+            .filter(pk=monitor_id)
+            .first()
+        )
+        if (
+            monitor is None
+            or monitor.status != Monitor.Status.COMPLETED
+            or monitor.schedule_mode != Monitor.ScheduleMode.CRON
+            or not monitor.ready
+            or (
+                monitor.max_checks is not None
+                and monitor.completed_checks >= monitor.max_checks
+            )
+            or (monitor.ends_at is not None and now >= monitor.ends_at)
+        ):
+            return
+
+        monitor.status = Monitor.Status.ACTIVE
+        monitor.next_check_at = max(now, monitor.starts_at or now)
+        monitor.save(update_fields=("status", "next_check_at", "updated_at"))
 
 
 @task(queue_name="monitoring")
@@ -108,8 +143,8 @@ def dispatch_due_checks() -> int:
         )
 
         for monitor in due_monitors:
-            slot = monitor.next_check_at
-            if slot is None:
+            stored_slot = monitor.next_check_at
+            if stored_slot is None:
                 continue
             if monitor.ends_at and now >= monitor.ends_at:
                 _complete_schedule(monitor)
@@ -121,6 +156,14 @@ def dispatch_due_checks() -> int:
                 _complete_schedule(monitor)
                 continue
 
+            # Availability cannot be reconstructed for periods when this service was
+            # offline. Replace an overdue slot with one fresh check at restart time,
+            # then resume from the next future cron occurrence.
+            slot = (
+                now
+                if _is_stale_scheduled_slot(stored_slot, now)
+                else stored_slot
+            )
             next_slot = _next_cron_slot(monitor, slot)
             reaches_count_limit = (
                 monitor.max_checks is not None
@@ -240,6 +283,26 @@ def run_monitor_check(
         logger.info(
             "Monitor was deleted before its check ran",
             extra={"queue": "monitoring", "monitor_id": monitor_id},
+        )
+        return None
+
+    now = timezone.now()
+    if (
+        execution_mode == MonitorCheck.ExecutionMode.SCHEDULED
+        and _is_stale_scheduled_slot(slot, now)
+    ):
+        _resume_schedule_after_stale_final_task(
+            monitor_id=monitor_id,
+            now=now,
+        )
+        logger.info(
+            "Skipped stale scheduled monitor check",
+            extra={
+                "queue": "monitoring",
+                "workspace_id": monitor.workspace_id,
+                "monitor_id": monitor_id,
+                "scheduled_for": _utc_iso(slot),
+            },
         )
         return None
 

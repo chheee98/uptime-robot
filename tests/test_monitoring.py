@@ -705,6 +705,37 @@ def test_dispatcher_advances_from_slot_and_does_not_dispatch_it_twice(
 
 
 @pytest.mark.django_db
+def test_dispatcher_skips_missed_slots_and_resumes_from_now(
+    monkeypatch,
+    cron_monitor,
+):
+    now = timezone.now().replace(second=30, microsecond=0)
+    stale_slot = now - timedelta(hours=10)
+    cron_monitor.cron_expression = "* * * * *"
+    cron_monitor.status = Monitor.Status.ACTIVE
+    cron_monitor.next_check_at = stale_slot
+    cron_monitor.save(
+        update_fields=("cron_expression", "status", "next_check_at")
+    )
+    enqueues = []
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+    monkeypatch.setattr(
+        "monitoring.tasks.enqueue_monitor_check",
+        lambda **kwargs: enqueues.append(kwargs),
+    )
+
+    assert dispatch_due_checks.func() == 1
+    assert dispatch_due_checks.func() == 0
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.next_check_at == now.replace(second=0) + timedelta(minutes=1)
+    assert cron_monitor.completed_checks == 0
+    assert len(enqueues) == 1
+    assert enqueues[0]["scheduled_for"] == now
+    assert stale_slot not in {item["scheduled_for"] for item in enqueues}
+
+
+@pytest.mark.django_db
 def test_dispatcher_skips_monitor_not_marked_ready(monkeypatch, cron_monitor):
     now = timezone.now().replace(microsecond=0)
     cron_monitor.ready = False
@@ -720,6 +751,106 @@ def test_dispatcher_skips_monitor_not_marked_ready(monkeypatch, cron_monitor):
 
     assert dispatch_due_checks.func() == 0
     assert enqueues == []
+
+
+@pytest.mark.django_db
+def test_worker_discards_stale_scheduled_task_without_recording_outcome(
+    monkeypatch,
+    cron_monitor,
+):
+    now = timezone.now().replace(microsecond=0)
+    stale_slot = now - timedelta(hours=10)
+    cron_monitor.status = Monitor.Status.ACTIVE
+    cron_monitor.next_check_at = now + timedelta(minutes=1)
+    cron_monitor.consecutive_failures = 2
+    cron_monitor.save(
+        update_fields=("status", "next_check_at", "consecutive_failures")
+    )
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+
+    def unexpected_http_check(_monitor):
+        raise AssertionError("A stale scheduled task must not contact the URL.")
+
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        unexpected_http_check,
+    )
+
+    assert (
+        run_monitor_check.func(
+            cron_monitor.pk,
+            stale_slot.isoformat(),
+            MonitorCheck.ExecutionMode.SCHEDULED,
+        )
+        is None
+    )
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.checks.count() == 0
+    assert cron_monitor.completed_checks == 0
+    assert cron_monitor.consecutive_failures == 2
+
+
+@pytest.mark.django_db
+def test_stale_final_count_task_resumes_without_consuming_check(
+    monkeypatch,
+    cron_monitor,
+):
+    now = timezone.now().replace(microsecond=0)
+    stale_slot = now - timedelta(hours=10)
+    cron_monitor.status = Monitor.Status.COMPLETED
+    cron_monitor.next_check_at = None
+    cron_monitor.max_checks = 1
+    cron_monitor.completed_checks = 0
+    cron_monitor.save(
+        update_fields=(
+            "status",
+            "next_check_at",
+            "max_checks",
+            "completed_checks",
+        )
+    )
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+
+    assert (
+        run_monitor_check.func(
+            cron_monitor.pk,
+            stale_slot.isoformat(),
+            MonitorCheck.ExecutionMode.SCHEDULED,
+        )
+        is None
+    )
+
+    cron_monitor.refresh_from_db()
+    assert cron_monitor.status == Monitor.Status.ACTIVE
+    assert cron_monitor.next_check_at == now
+    assert cron_monitor.completed_checks == 0
+    assert cron_monitor.checks.count() == 0
+
+
+@pytest.mark.django_db
+def test_worker_does_not_apply_stale_policy_to_manual_checks(
+    monkeypatch,
+    cron_monitor,
+):
+    now = timezone.now().replace(microsecond=0)
+    old_request_time = now - timedelta(hours=10)
+    monkeypatch.setattr("monitoring.tasks.timezone.now", lambda: now)
+    monkeypatch.setattr(
+        "monitoring.tasks.perform_http_check",
+        lambda monitor: HttpCheckOutcome(True, 200, 4),
+    )
+
+    check_id = run_monitor_check.func(
+        cron_monitor.pk,
+        old_request_time.isoformat(),
+        MonitorCheck.ExecutionMode.MANUAL,
+    )
+
+    check = MonitorCheck.objects.get(pk=check_id)
+    cron_monitor.refresh_from_db()
+    assert check.execution_mode == MonitorCheck.ExecutionMode.MANUAL
+    assert cron_monitor.completed_checks == 0
 
 
 @pytest.mark.django_db

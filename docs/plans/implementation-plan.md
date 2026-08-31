@@ -95,6 +95,8 @@ Acceptance tests:
 - Add workspace-level Run now, Activate schedules, and Pause schedules actions.
 - Claim due monitors with short `skip_locked` transactions.
 - Advance `next_check_at` without schedule drift.
+- Skip stale cron slots after scheduler or worker downtime, queue one fresh check, and
+  resume from the next future cron occurrence.
 - Enqueue check tasks with slot-based idempotency keys.
 - Perform bounded HTTP requests and normalize outcomes.
 - Store one check row per scheduled slot.
@@ -110,6 +112,9 @@ Acceptance tests:
 - A successful check resets consecutive failures.
 - Run now queues all Ready non-completed URLs without changing their cron lifecycle.
 - Automatic dispatch ignores URLs not marked Ready.
+- Restarting after downtime does not replay missed checks or create historical health,
+  failure, incident, or `max_checks` effects.
+- Persisted stale scheduled tasks are discarded, while manual Run now tasks still run.
 
 ## Phase 5: Incident lifecycle
 

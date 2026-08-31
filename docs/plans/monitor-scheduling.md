@@ -48,6 +48,14 @@ not encoded into the expression itself.
   either limit is reached.
 - `completed_checks` counts completed operational checks, not Absurd retry attempts.
 - Manual executions do not consume `max_checks` and do not change `next_check_at`.
+- A cron slot more than 60 seconds overdue is a scheduler misfire. Missed slots are
+  skipped because the application cannot reconstruct website availability while its
+  scheduler or workers were offline.
+- After a misfire, the dispatcher queues one fresh check for the current time and
+  calculates `next_check_at` from the next future cron occurrence. Skipped slots do not
+  consume `max_checks`, change health, increment failures, or create incidents.
+- A scheduled task that remained queued through downtime is discarded when it is more
+  than 60 seconds stale. Manual Run now tasks are not subject to this policy.
 
 ## Permanent monitoring example
 
@@ -84,5 +92,9 @@ The single django-absurd beat process continues to enqueue the global due-monito
 dispatcher every 30 seconds. The dispatcher reads monitor cron configuration from
 PostgreSQL, calculates due occurrences in the configured workspace timezone, and
 enqueues checks on the `monitoring` queue.
+
+After process downtime, monitoring resumes from the current time instead of replaying
+historical cron slots. The unavailable period is an unknown monitoring gap, not
+evidence that a monitored website was up or down.
 
 Individual monitors are not added to Django's static `TASKS` schedule.
